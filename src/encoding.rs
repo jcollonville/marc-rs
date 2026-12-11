@@ -192,7 +192,6 @@ fn decode_iso5426(data: &[u8]) -> Result<String, String> {
 }
 
 /// Encode UTF-8 string to ISO-5426 bytes
-
 fn encode_iso5426(text: &str) -> Result<Vec<u8>, String> {
     let mut result = Vec::with_capacity(text.len());
 

@@ -89,7 +89,9 @@ impl_from_rule_value_char!(RecordStatus, RecordStatus::Other);
 impl_from_rule_value_char!(RecordType, RecordType::Other);
 impl_from_rule_value_char!(BibliographicLevel, BibliographicLevel::Other);
 
-/// One catalog pattern validation failure when mapping raw MARC → [`Record`].
+/// One catalog validation failure when mapping raw MARC → [`Record`]:
+/// either a value that failed its `pattern`, or a missing mandatory field
+/// (then `pattern` and `value` are empty).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordValidationIssue {
@@ -160,7 +162,8 @@ pub struct Record {
     #[marc(skip)]
     #[serde(skip)]
     pub encoding: Option<Encoding>,
-    /// False when any bound value failed a catalog `pattern` check (see `validation_issues`).
+    /// False when a mandatory field is missing or a bound value failed a
+    /// catalog `pattern` check (see `validation_issues`).
     #[marc(skip)]
     #[serde(default = "default_record_valid")]
     pub valid: bool,
@@ -227,8 +230,12 @@ impl Record {
         if self.validation_issues.is_empty() {
             return String::new();
         }
-        let mut s = String::from("catalog pattern validation failed:\n");
+        let mut s = String::from("catalog validation failed:\n");
         for issue in &self.validation_issues {
+            if issue.pattern.is_empty() {
+                s.push_str(&format!("  tag {} is mandatory but missing\n", issue.tag));
+                continue;
+            }
             let sub = issue.subfield.map(|c| format!("${}", c)).unwrap_or_else(|| "-".to_string());
             s.push_str(&format!(
                 "  tag {} subfield {} path {} value {:?} pattern {}\n",

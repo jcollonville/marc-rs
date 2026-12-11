@@ -33,7 +33,7 @@ The reverse conversion (`Record → binary`) is also supported.
 
 ```toml
 [dependencies]
-marc-rs = "0.0.7"
+marc-rs = "1.0"
 ```
 
 ## Usage
@@ -169,7 +169,7 @@ Record
 ├── indexing        (subjects, classifications, uncontrolled terms)
 ├── responsibility  (main and added entries)
 ├── international   (cataloging sources, locations, electronic access, holding institutions)
-└── local           (specimens)
+└── local           (items / holdings)
 ```
 
 Available helpers on `Record`:
@@ -195,7 +195,26 @@ Available helpers on `Record`:
 | `page_extent()` | `Option<&str>` |
 | `dimensions()` | `Option<&str>` |
 | `accompanying_material_text()` | `Option<&str>` |
-| `specimens()` | `&[Specimen]` |
+| `items()` | `&[Item]` |
+
+## Record validation
+
+The dictionary can flag two kinds of problems while mapping raw MARC → `Record`:
+
+- **Missing mandatory field**: fields marked `"mandatory": true` (e.g. MARC21 `001`, `008`, `245`).
+- **Pattern mismatch**: fields with a `"pattern"` regex that the value does not match.
+
+When either occurs, `record.valid` is set to `false` and one entry is added to
+`record.validation_issues` (`pattern` is empty for a missing mandatory field):
+
+```rust
+let record: marc_rs::Record = /* … */;
+if !record.valid {
+    eprintln!("{}", record.validation_report());
+}
+```
+
+The CLI prints the report to stderr when a record is invalid.
 
 ## Derive macro: `#[derive(MarcPaths)]`
 

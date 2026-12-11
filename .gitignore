@@ -1,1 +1,27 @@
+# --- Rust / Cargo build artifacts ---
+target/
+
+# Backup files produced by `cargo`/editors
+*.rs.bk
+
+# --- Editors / IDEs ---
+.idea/
+.vscode/
+*.iml
+*.swp
+*.swo
+*~
+\#*\#
+.\#*
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+
+# --- AI / editor tooling ---
 .claude/
+.continue/
+
+# --- Local environment ---
+.env
+.env.*

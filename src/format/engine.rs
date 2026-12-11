@@ -356,7 +356,6 @@ struct CompiledBinding {
     target_path: String,
     resolved: ResolvedPath,
     slice: Option<SliceDef>,
-    length: Option<usize>,
     trim_chars: Option<Vec<char>>,
     rules_entries: Option<Vec<TranslationRule>>,
     rules_default: Option<String>,
@@ -483,7 +482,7 @@ fn parse_indicators(ind: &Option<[String; 2]>) -> [u8; 2] {
             let i2 = arr[1].as_bytes().first().copied().unwrap_or(b' ');
             [i1, i2]
         }
-        None => [b' ', b' '],
+        None => *b"  ",
     }
 }
 
@@ -536,7 +535,6 @@ impl CatalogConfig {
                             target_path: sub.target.clone(),
                             resolved,
                             slice: sub.slice.clone(),
-                            length: sub.length,
                             trim_chars,
                             rules_entries,
                             rules_default,
@@ -581,8 +579,8 @@ impl CatalogConfig {
             let bytes = dm.as_bytes();
             let len = bytes.len().min(4);
             directory_map[..len].copy_from_slice(&bytes[..len]);
-            for i in len..4 {
-                directory_map[i] = b' ';
+            for byte in &mut directory_map[len..] {
+                *byte = b' ';
             }
         }
 
@@ -678,6 +676,19 @@ fn record_push_pattern_issue(rec: &mut Record, tag: &str, subfield: Option<char>
     });
 }
 
+/// Record a missing mandatory field (dictionary `"mandatory": true`).
+/// Uses an empty `pattern` to distinguish it from a pattern mismatch.
+fn record_push_missing_mandatory(rec: &mut Record, tag: &str) {
+    rec.valid = false;
+    rec.validation_issues.push(RecordValidationIssue {
+        tag: tag.to_string(),
+        subfield: None,
+        target_path: String::new(),
+        value: String::new(),
+        pattern: String::new(),
+    });
+}
+
 fn get_leader_field(leader: &Leader, target: &str) -> Option<String> {
     match target {
         "status" => Some(leader.status.to_rule_value()),
@@ -697,7 +708,7 @@ impl CompiledConfig {
     pub fn to_record(&self, encoding: &Encoding, raw: &RawRecord<'_>) -> Result<Record, MarcError> {
         let mut rec = Record {
             leader: Leader::default(),
-            encoding: Some(encoding.clone()),
+            encoding: Some(*encoding),
             valid: true,
             validation_issues: Vec::new(),
             identification: Identification::default(),
@@ -733,22 +744,33 @@ impl CompiledConfig {
             }
         }
 
-        for raw_field in raw.fields()? {
+        let raw_fields = raw.fields()?;
+        let present_tags: std::collections::HashSet<[u8; 3]> = raw_fields
+            .iter()
+            .map(|f| match f {
+                RawField::Control { tag, .. } | RawField::Data { tag, .. } => *tag,
+            })
+            .collect();
+
+        for raw_field in &raw_fields {
             let field_tag = match raw_field {
-                RawField::Control { tag, .. } | RawField::Data { tag, .. } => tag,
+                RawField::Control { tag, .. } | RawField::Data { tag, .. } => *tag,
             };
             for compiled in &self.fields {
                 if compiled.tag != field_tag {
                     continue;
                 }
-                match &raw_field {
+                match raw_field {
                     RawField::Control { data, .. } => {
                         if let Some(ct) = &compiled.control_target {
                             let text = match encoding.decode(data) {
                                 Ok(t) => t,
                                 Err(_) => continue,
                             };
-                            let sliced = apply_slice(&text, &ct.slice);
+                            // Control fields carry their ISO2709 field terminator
+                            // (0x1E); strip it before slicing/validating.
+                            let text = text.trim_end_matches('\u{1e}');
+                            let sliced = apply_slice(text, &ct.slice);
                             let trimmed = sliced.trim();
                             if trimmed.is_empty() {
                                 continue;
@@ -788,6 +810,17 @@ impl CompiledConfig {
                                 if is_agent_path(&binding.target_path) {
                                     apply_agent_forward(&mut rec, &binding.target_path, &translated, compiled.field_type.as_deref());
                                 } else {
+                                    // Several raw fields can feed the same scalar list
+                                    // (e.g. MARC21 008/35-37 and 041 $a both map to
+                                    // `coded.languages`); skip values already present so
+                                    // the list is not duplicated.
+                                    if matches!(binding.resolved.kind, PathKind::VecPush) {
+                                        if let Some(getter) = &binding.resolved.vec_getter {
+                                            if getter(&rec).iter().any(|existing| existing == &translated) {
+                                                continue;
+                                            }
+                                        }
+                                    }
                                     (binding.resolved.setter)(&mut rec, &translated);
                                 }
                             }
@@ -797,6 +830,16 @@ impl CompiledConfig {
                 }
             }
         }
+
+        // Mandatory field presence check: fields flagged `"mandatory": true`
+        // in the dictionary must be present in the raw record.
+        let mut reported_tags: std::collections::HashSet<[u8; 3]> = std::collections::HashSet::new();
+        for compiled in &self.fields {
+            if compiled.mandatory && !present_tags.contains(&compiled.tag) && reported_tags.insert(compiled.tag) {
+                record_push_missing_mandatory(&mut rec, &compiled.tag_label);
+            }
+        }
+
         Ok(rec)
     }
 
@@ -901,7 +944,7 @@ impl CompiledConfig {
                         if !v.trim().is_empty() {
                             let raw_val = reverse_translate(&v, &binding.rules_entries);
                             if let Some(ref slice) = binding.slice {
-                                let field_len = compiled.length.unwrap_or(slice.offset + slice.length);
+                                let field_len = compiled.length.unwrap_or(slice.offset + slice.length).max(slice.offset + slice.length);
                                 let buf = slice_buffers.entry(binding.code).or_insert_with(|| vec![b' '; field_len]);
                                 let bytes = raw_val.as_bytes();
                                 let len = bytes.len().min(slice.length);
@@ -967,9 +1010,11 @@ impl CompiledConfig {
 
         if let Some(pos) = ei.leader_position {
             let data = raw.data_mut();
-            let bytes = raw_value.as_bytes();
-            let len = bytes.len().min(data.len().saturating_sub(pos));
-            data[pos..pos + len].copy_from_slice(&bytes[..len]);
+            if pos < data.len() {
+                let bytes = raw_value.as_bytes();
+                let len = bytes.len().min(data.len() - pos);
+                data[pos..pos + len].copy_from_slice(&bytes[..len]);
+            }
         } else if let Some(tag) = &ei.tag {
             let subfield_code = ei.subfield.unwrap_or(b'a');
             patch_field_subfield_slice(raw, tag, subfield_code, &ei.slice, raw_value.as_bytes())?;
@@ -1094,8 +1139,12 @@ fn apply_slice(text: &str, slice: &Option<SliceDef>) -> String {
     match slice {
         None => text.to_string(),
         Some(s) => {
-            if s.offset + s.length <= text.len() {
-                text[s.offset..s.offset + s.length].to_string()
+            let end = s.offset.saturating_add(s.length);
+            if end <= text.len() {
+                // `get` avoids panicking when the byte range falls inside a
+                // multi-byte UTF-8 character (fixed-length coded fields are
+                // normally ASCII, but malformed input must not crash).
+                text.get(s.offset..end).map(str::to_string).unwrap_or_default()
             } else {
                 String::new()
             }
@@ -1117,7 +1166,7 @@ fn place_in_slice(value: &str, slice: &Option<SliceDef>, total_length: Option<us
     match slice {
         None => value.to_string(),
         Some(s) => {
-            let total = total_length.unwrap_or(s.offset + s.length);
+            let total = total_length.unwrap_or(s.offset + s.length).max(s.offset + s.length);
             let mut buf = vec![b' '; total];
             let bytes = value.as_bytes();
             let len = bytes.len().min(s.length);
@@ -1325,26 +1374,35 @@ fn apply_agent_forward(rec: &mut Record, path: &str, value: &str, agent_type: Op
 fn apply_defaults(rec: &mut Record, compiled: &CompiledField) {
     if let Some(defaults) = &compiled.defaults {
         for (key, value) in defaults {
-            // Apply defaults to the last created struct element
+            // Apply defaults to the last created struct element, but never
+            // overwrite a value that was explicitly set by a subfield binding.
             match key.as_str() {
                 "heading_type" => {
                     if let Some(last) = rec.indexing.subjects.last_mut() {
-                        last.heading_type = SubjectType::from_rule_value(value);
+                        if last.heading_type == SubjectType::default() {
+                            last.heading_type = SubjectType::from_rule_value(value);
+                        }
                     }
                 }
                 "scheme" => {
                     if let Some(last) = rec.indexing.classifications.last_mut() {
-                        last.scheme = ClassificationScheme::from_rule_value(value);
+                        if last.scheme == ClassificationScheme::default() {
+                            last.scheme = ClassificationScheme::from_rule_value(value);
+                        }
                     }
                 }
                 "note_type" => {
                     if let Some(last) = rec.notes.items.last_mut() {
-                        last.note_type = Some(NoteType::from_rule_value(value));
+                        if last.note_type.is_none() {
+                            last.note_type = Some(NoteType::from_rule_value(value));
+                        }
                     }
                 }
                 "link_type" => {
                     if let Some(last) = rec.links.records.last_mut() {
-                        last.link_type = Some(LinkType::from_rule_value(value));
+                        if last.link_type.is_none() {
+                            last.link_type = Some(LinkType::from_rule_value(value));
+                        }
                     }
                 }
                 _ => {}

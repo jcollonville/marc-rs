@@ -72,7 +72,7 @@ fn dump_as_json(reader: MarcReader) -> Result<(), MarcError> {
     print!("[");
     for record in &records {
         if !first {
-            print!(",\n");
+            println!(",");
         }
         first = false;
         if !record.valid {
@@ -115,7 +115,7 @@ fn dump_as_xml(reader: &MarcReader) -> Result<(), MarcError> {
 
 fn dump_as_iso2709(reader: MarcReader, spec: &str) -> Result<(), MarcError> {
     let target = parse_target_format(spec)?;
-    let mut records = reader.into_records()?;
+    let records = reader.into_records()?;
     let stdout = io::stdout();
     let mut writer = BinaryWriter::new(stdout.lock());
     for mut record in records {

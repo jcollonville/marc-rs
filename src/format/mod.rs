@@ -26,12 +26,11 @@ impl MarcFormat {
                 }
             }
         }
-        let format = Ok(if has_200 && !has_245 {
+        Ok(if has_200 && !has_245 {
             MarcFormat::Unimarc(encoding_override.unwrap_or(unimarc::detect_encoding(record)?))
         } else {
             MarcFormat::Marc21(encoding_override.unwrap_or(marc21::detect_encoding(record)?))
-        });
-        format
+        })
     }
 
     pub fn encoding(&self) -> &Encoding {

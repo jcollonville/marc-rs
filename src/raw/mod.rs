@@ -90,7 +90,7 @@ fn raw_record_display(raw: &RawRecord<'_>, encoding_override: Option<Encoding>, 
     for field in raw.fields().unwrap_or_default() {
         match field {
             RawField::Control { tag, data } => {
-                write!(f, "{}: {}\n", String::from_utf8_lossy(&tag), String::from_utf8_lossy(data).trim())?;
+                writeln!(f, "{}: {}", String::from_utf8_lossy(&tag), String::from_utf8_lossy(data).trim())?;
             }
             RawField::Data { tag, body, .. } => {
                 let format = match MarcFormat::detect(raw, encoding_override) {
@@ -112,7 +112,7 @@ fn raw_record_display(raw: &RawRecord<'_>, encoding_override: Option<Encoding>, 
                         }
                         let slice = &body[start..end];
                         let value = format.encoding().decode(slice).unwrap_or_else(|_| "".into());
-                        write!(f, "{} ${}: {}\n", String::from_utf8_lossy(&tag), code as char, String::from_utf8_lossy(value.as_bytes()))?;
+                        writeln!(f, "{} ${}: {}", String::from_utf8_lossy(&tag), code as char, String::from_utf8_lossy(value.as_bytes()))?;
                         pos = end;
                     } else if body[pos] == 0x1E {
                         break;

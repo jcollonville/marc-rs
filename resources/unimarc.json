@@ -8,18 +8,18 @@
     ]},
     { "position": 6, "target": "record_type", "rules": [
       { "raw": "a", "value": "languageMaterial" },
-      { "raw": "b", "value": "manuscript" },
+      { "raw": "b", "value": "manuscriptText" },
       { "raw": "c", "value": "notatedMusic" },
-      { "raw": "d", "value": "notatedMusic" },
-      { "raw": "e", "value": "cartographicMaterial" },
-      { "raw": "f", "value": "cartographicMaterial" },
-      { "raw": "g", "value": "projectedMedium" },
+      { "raw": "d", "value": "manuscriptMusic" },
+      { "raw": "e", "value": "printedCartographic" },
+      { "raw": "f", "value": "manuscriptCartographic" },
+      { "raw": "g", "value": "projectedOrVideo" },
       { "raw": "i", "value": "nonMusicalSound" },
       { "raw": "j", "value": "musicalSound" },
-      { "raw": "k", "value": "visual" },
-      { "raw": "l", "value": "computerFile" },
-      { "raw": "m", "value": "mixedMaterials" },
-      { "raw": "r", "value": "visual" }
+      { "raw": "k", "value": "graphicTwoDimensional" },
+      { "raw": "l", "value": "electronicResource" },
+      { "raw": "m", "value": "multimediaKit" },
+      { "raw": "r", "value": "objectThreeDimensional" }
     ]},
     { "position": 7, "target": "bibliographic_level", "rules": [
       { "raw": "m", "value": "monograph" },
@@ -211,6 +211,7 @@
         },
         {
           "tag": "013",
+          "reverse": false,
           "subfields": [
             { "code": "a", "target": "identification.publisher_numbers.value" },
             { "code": "b", "target": "identification.publisher_numbers.source" }
@@ -261,6 +262,7 @@
         },
         {
           "tag": "073",
+          "reverse": false,
           "subfields": [
             { "code": "a", "target": "identification.system_control_numbers" }
           ]
@@ -341,6 +343,7 @@
         },
         {
           "tag": "214",
+          "reverse": false,
           "subfields": [
             { "code": "a", "target": "description.publication.place", "trim": "[]" },
             { "code": "c", "target": "description.publication.publisher", "trim": "[]" },
@@ -565,6 +568,7 @@
         },
         {
           "tag": "488",
+          "reverse": false,
           "subfields": [
             { "code": "0", "target": "links.records.identifier" },
             { "code": "t", "target": "links.records.title" }
@@ -587,6 +591,7 @@
         },
         {
           "tag": "510",
+          "reverse": false,
           "subfields": [
             { "code": "a", "target": "description.title.parallel" }
           ]
@@ -620,6 +625,7 @@
         },
         {
           "tag": "540",
+          "reverse": false,
           "subfields": [
             { "code": "a", "target": "associated_titles.variant_titles.main" }
           ]
@@ -715,6 +721,7 @@
         },
         {
           "tag": "686",
+          "reverse": false,
           "subfields": [
             { "code": "a", "target": "indexing.classifications.number" },
             { "code": "2", "target": "indexing.classifications.scheme" }

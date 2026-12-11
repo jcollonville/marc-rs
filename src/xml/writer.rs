@@ -87,7 +87,7 @@ impl<W: Write> XmlWriter<W> {
     /// Convert a semantic `Record` to ISO2709 via the given format, then write as XML.
     pub fn write_record(&mut self, format: &MarcFormat, record: &Record) -> Result<(), MarcError> {
         let raw_bytes = format.to_raw(record)?;
-        let raw = RawRecord(&raw_bytes.data());
+        let raw = RawRecord(raw_bytes.data());
         self.write_raw(&raw, None)
     }
 
