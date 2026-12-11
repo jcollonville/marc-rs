@@ -15,12 +15,14 @@ lazy_static! {
     };
 }
 
+/// Encoding declared in leader/09 (`a` = UCS/Unicode, blank = MARC-8), checked against the bytes.
 pub fn detect_encoding(record: &RawRecord<'_>) -> Result<Encoding, MarcError> {
     let leader = record.leader()?;
-    Ok(match leader[9] as char {
+    let declared = match leader[9] as char {
         'a' => Encoding::Utf8,
         _ => Encoding::Marc8,
-    })
+    };
+    Ok(super::check_declared_encoding(record, declared, Encoding::Marc8))
 }
 
 pub fn to_record(encoding: &Encoding, record: &RawRecord<'_>) -> Result<Record, MarcError> {

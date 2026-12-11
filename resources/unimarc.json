@@ -47,15 +47,12 @@
   "encoding_indicator": {
     "tag": "100",
     "subfield": "a",
-    "slice": { "offset": 26, "length": 2 },
+    "slice": { "offset": 26, "length": 4 },
     "rules": [
-      { "encoding": "utf8", "raw": "50" },
-      { "encoding": "iso5426", "raw": "01" },
-      { "encoding": "iso8859_2", "raw": "02" },
-      { "encoding": "iso8859_3", "raw": "03" },
-      { "encoding": "iso8859_5", "raw": "05" }
+      { "encoding": "utf8", "raw": "50  " },
+      { "encoding": "iso5426", "raw": "0103" }
     ],
-    "default_raw": "50"
+    "default_raw": "50  "
   },
   "rules": {
     "languages": {

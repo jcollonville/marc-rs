@@ -135,6 +135,24 @@ pub(crate) fn build_iso2709(encoding: &Encoding, fields: &[([u8; 3], ReverseFiel
     Ok(OwnedRawRecord::new(out))
 }
 
+/// Corrects a record's declared encoding with what its bytes show. Exports often
+/// carry a stale declaration (e.g. UTF-8 data still flagged ISO 5426 / MARC-8):
+/// - only ASCII: the declaration is kept (nothing to decide);
+/// - valid UTF-8 with non-ASCII characters: UTF-8 (8-bit Latin text with diacritics
+///   practically never forms valid UTF-8 sequences);
+/// - declared UTF-8 but invalid UTF-8: the format's 8-bit set (`eight_bit`).
+pub(crate) fn check_declared_encoding(record: &RawRecord<'_>, declared: Encoding, eight_bit: Encoding) -> Encoding {
+    let body = record.data().get(24..).unwrap_or(&[]);
+    if body.is_ascii() {
+        return declared;
+    }
+    match std::str::from_utf8(body) {
+        Ok(_) => Encoding::Utf8,
+        Err(_) if matches!(declared, Encoding::Utf8) => eight_bit,
+        Err(_) => declared,
+    }
+}
+
 pub mod config;
 pub mod engine;
 pub mod marc21;
