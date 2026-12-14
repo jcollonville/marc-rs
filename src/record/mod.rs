@@ -29,6 +29,17 @@ pub trait MarcPaths: Sized {
     fn marc_has_path(path: &str) -> bool;
     fn marc_is_vec_leaf(path: &str) -> bool;
     fn marc_creator_field() -> &'static str;
+    /// Dotted path of the first `Vec<Struct>` that `path` goes through
+    /// (e.g. `"local.items.barcode"` → `"local.items"`).
+    fn marc_vec_container(path: &str) -> Option<String>;
+    /// Appends a default element to the `Vec<Struct>` at `container`.
+    fn marc_push_new(&mut self, container: &str) -> bool;
+    /// Like [`MarcPaths::marc_set`], but a value under a `Vec<Struct>` always goes to
+    /// its last element: the creator field does not start a new one.
+    fn marc_set_in_last(&mut self, path: &str, value: &str) -> bool;
+    /// Values of `path` for each element of the `Vec<Struct>` it goes through,
+    /// one entry per element (empty when the element has no value).
+    fn marc_get_vec_aligned(&self, path: &str) -> Option<Vec<Vec<String>>>;
 }
 
 // ── FromRuleValue: serde bridge for enum ↔ string conversion ────────────────
@@ -65,6 +76,7 @@ impl_from_rule_value!(SubjectType, SubjectType::Other);
 impl_from_rule_value!(NoteType, NoteType::Other);
 impl_from_rule_value!(LinkType, LinkType::Other);
 impl_from_rule_value!(Relator, Relator::Other);
+impl_from_rule_value!(ResponsibilityLevel, ResponsibilityLevel::Other);
 
 macro_rules! impl_from_rule_value_char {
     ($type:ty, $other:path) => {
@@ -139,6 +151,18 @@ macro_rules! impl_marc_leaf {
             fn marc_creator_field() -> &'static str {
                 ""
             }
+            fn marc_vec_container(_: &str) -> Option<String> {
+                None
+            }
+            fn marc_push_new(&mut self, _: &str) -> bool {
+                false
+            }
+            fn marc_set_in_last(&mut self, _: &str, _: &str) -> bool {
+                false
+            }
+            fn marc_get_vec_aligned(&self, _: &str) -> Option<Vec<Vec<String>>> {
+                None
+            }
         }
     };
 }
@@ -151,6 +175,122 @@ impl_marc_leaf!(SubjectType);
 impl_marc_leaf!(NoteType);
 impl_marc_leaf!(LinkType);
 impl_marc_leaf!(Relator);
+impl_marc_leaf!(ResponsibilityLevel);
+
+// ── Agent: an enum, so MarcPaths is written by hand ─────────────────────────
+//
+// Paths go to the current variant. The pseudo-field `kind` (`"person"`,
+// `"corporate_body"`, `"meeting"`) reads the variant, and setting it replaces
+// the agent with an empty one of that variant: the dictionary's field `type`
+// is applied that way when an occurrence starts a new agent.
+
+impl Default for Agent {
+    fn default() -> Self {
+        Agent::Person(Person::default())
+    }
+}
+
+impl Agent {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Agent::Person(_) => "person",
+            Agent::CorporateBody(_) => "corporate_body",
+            Agent::Meeting(_) => "meeting",
+        }
+    }
+
+    pub fn from_kind(kind: &str) -> Option<Self> {
+        match kind {
+            "person" => Some(Agent::Person(Person::default())),
+            "corporate_body" => Some(Agent::CorporateBody(CorporateBody::default())),
+            "meeting" => Some(Agent::Meeting(Meeting::default())),
+            _ => None,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Agent::Person(p) => &p.name,
+            Agent::CorporateBody(c) => &c.name,
+            Agent::Meeting(m) => &m.name,
+        }
+    }
+}
+
+macro_rules! agent_dispatch {
+    ($self:expr, $a:ident => $e:expr) => {
+        match $self {
+            Agent::Person($a) => $e,
+            Agent::CorporateBody($a) => $e,
+            Agent::Meeting($a) => $e,
+        }
+    };
+}
+
+const AGENT_KIND: &str = "kind";
+
+impl MarcPaths for Agent {
+    const IS_LEAF: bool = false;
+    fn from_marc_str(_: &str) -> Self {
+        unreachable!("container")
+    }
+    fn to_marc_str(&self) -> String {
+        unreachable!("container")
+    }
+    fn marc_set(&mut self, path: &str, value: &str) -> bool {
+        if path == AGENT_KIND {
+            return match Agent::from_kind(value) {
+                Some(agent) => {
+                    *self = agent;
+                    true
+                }
+                None => false,
+            };
+        }
+        agent_dispatch!(self, a => a.marc_set(path, value))
+    }
+    fn marc_get_option(&self, path: &str) -> Option<String> {
+        if path == AGENT_KIND {
+            return Some(self.kind().to_string());
+        }
+        agent_dispatch!(self, a => a.marc_get_option(path))
+    }
+    fn marc_get_vec(&self, path: &str) -> Option<Vec<String>> {
+        agent_dispatch!(self, a => a.marc_get_vec(path))
+    }
+    fn marc_path_kind(path: &str) -> Option<PathKind> {
+        if path == AGENT_KIND {
+            return Some(PathKind::OptionSet);
+        }
+        Person::marc_path_kind(path).or_else(|| CorporateBody::marc_path_kind(path)).or_else(|| Meeting::marc_path_kind(path))
+    }
+    fn marc_has_path(path: &str) -> bool {
+        path == AGENT_KIND || Person::marc_has_path(path) || CorporateBody::marc_has_path(path) || Meeting::marc_has_path(path)
+    }
+    fn marc_is_vec_leaf(path: &str) -> bool {
+        Person::marc_is_vec_leaf(path) || CorporateBody::marc_is_vec_leaf(path) || Meeting::marc_is_vec_leaf(path)
+    }
+    fn marc_creator_field() -> &'static str {
+        "name"
+    }
+    fn marc_vec_container(path: &str) -> Option<String> {
+        Person::marc_vec_container(path)
+            .or_else(|| CorporateBody::marc_vec_container(path))
+            .or_else(|| Meeting::marc_vec_container(path))
+    }
+    fn marc_push_new(&mut self, container: &str) -> bool {
+        agent_dispatch!(self, a => a.marc_push_new(container))
+    }
+    fn marc_set_in_last(&mut self, path: &str, value: &str) -> bool {
+        if path == AGENT_KIND {
+            return self.marc_set(path, value);
+        }
+        agent_dispatch!(self, a => a.marc_set_in_last(path, value))
+    }
+    fn marc_get_vec_aligned(&self, path: &str) -> Option<Vec<Vec<String>>> {
+        agent_dispatch!(self, a => a.marc_get_vec_aligned(path))
+    }
+}
 
 /// High-level semantic representation of a MARC bibliographic record,
 /// organized following the standard block numbering (0XX-9XX).
@@ -171,6 +311,11 @@ pub struct Record {
     #[marc(skip)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub validation_issues: Vec<RecordValidationIssue>,
+    /// Indicators and fields the dictionary does not map, for a faithful
+    /// write back to the source format.
+    #[marc(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_extras: Option<RawExtras>,
     /// 0XX - Identification
     #[serde(default)]
     pub identification: Identification,
@@ -210,6 +355,7 @@ impl Default for Record {
             encoding: None,
             valid: true,
             validation_issues: Vec::new(),
+            raw_extras: None,
             identification: Identification::default(),
             coded: Coded::default(),
             description: Description::default(),
@@ -503,10 +649,8 @@ pub struct Indexing {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, MarcPaths)]
 #[serde(rename_all = "camelCase")]
 pub struct Responsibility {
-    #[marc(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub main_entry: Option<Agent>,
-    #[marc(skip)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added_entries: Vec<Agent>,
 }

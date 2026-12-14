@@ -1,6 +1,6 @@
 [package]
 name = "marc-rs"
-version = "1.2.0"
+version = "2.0.0"
 edition = "2021"
 authors = ["Jean Collonvillé <jcollonville@b-612.fr>"]
 description = "Rust library for MARC21, UNIMARC, and MARC XML format support"
@@ -19,10 +19,11 @@ lazy_static = "1.4"
 unicode-normalization = "0.1"
 clap = { version = "4", features = ["derive"] }
 regex = "1"
-marc-rs-derive = { path = "marc-rs-derive", version = "1.0.1" }
+marc-rs-derive = { path = "marc-rs-derive", version = "2.0.0" }
 
 [[bin]]
 name = "marc-rs"
 path = "src/bin/marc-rs.rs"
 
 [dev-dependencies]
+schemars = "1"

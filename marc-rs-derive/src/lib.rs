@@ -117,6 +117,10 @@ fn impl_marc_paths(input: &DeriveInput) -> syn::Result<TokenStream2> {
     let path_kind_body = gen_path_kind(&active);
     let has_path_body = gen_has_path(&active);
     let is_vec_leaf_body = gen_is_vec_leaf(&active);
+    let vec_container_body = gen_vec_container(&active);
+    let push_new_body = gen_push_new(&active);
+    let set_in_last_body = gen_set_in_last(&active);
+    let get_vec_aligned_body = gen_get_vec_aligned(&active);
     let _from_marc = gen_from_marc(&active);
     let _to_marc = gen_to_marc(&active);
 
@@ -158,6 +162,26 @@ fn impl_marc_paths(input: &DeriveInput) -> syn::Result<TokenStream2> {
             }
 
             fn marc_creator_field() -> &'static str { #creator }
+
+            fn marc_vec_container(path: &str) -> Option<String> {
+                #vec_container_body
+                None
+            }
+
+            fn marc_push_new(&mut self, container: &str) -> bool {
+                #push_new_body
+                false
+            }
+
+            fn marc_set_in_last(&mut self, path: &str, value: &str) -> bool {
+                #set_in_last_body
+                self.marc_set(path, value)
+            }
+
+            fn marc_get_vec_aligned(&self, path: &str) -> Option<Vec<Vec<String>>> {
+                #get_vec_aligned_body
+                None
+            }
         }
     })
 }
@@ -397,6 +421,163 @@ fn gen_is_vec_leaf(fields: &[FInfo]) -> TokenStream2 {
                 if !<#inner as crate::record::MarcPaths>::IS_LEAF {
                     if let Some(rest) = path.strip_prefix(#prefix) {
                         if <#inner as crate::record::MarcPaths>::marc_is_vec_leaf(rest) { return true; }
+                    }
+                }
+            }),
+            _ => None,
+        }
+    }).collect();
+    quote! { #(#arms)* }
+}
+
+// ── marc_vec_container ──────────────────────────────────────────────────────
+//
+// Dotted path of the first `Vec<Struct>` crossed by `path`
+// (e.g. "local.items.barcode" → "local.items"), None when the path
+// does not go through a vector of structs.
+
+fn gen_vec_container(fields: &[FInfo]) -> TokenStream2 {
+    let arms: Vec<TokenStream2> = fields.iter().filter_map(|f| {
+        let name_s = f.ident.to_string();
+        let prefix = format!("{}.", name_s);
+        match &f.cat {
+            FieldCat::VecType(inner) => Some(quote! {
+                if !<#inner as crate::record::MarcPaths>::IS_LEAF && path.starts_with(#prefix) {
+                    return Some(#name_s.to_string());
+                }
+            }),
+            FieldCat::OptType(inner) | FieldCat::BareType(inner) => Some(quote! {
+                if !<#inner as crate::record::MarcPaths>::IS_LEAF {
+                    if let Some(rest) = path.strip_prefix(#prefix) {
+                        return <#inner as crate::record::MarcPaths>::marc_vec_container(rest).map(|c| format!("{}{}", #prefix, c));
+                    }
+                }
+            }),
+            _ => None,
+        }
+    }).collect();
+    quote! { #(#arms)* }
+}
+
+// ── marc_push_new ───────────────────────────────────────────────────────────
+//
+// Appends a default element to the `Vec<Struct>` named by `container`
+// (a path returned by `marc_vec_container`).
+
+fn gen_push_new(fields: &[FInfo]) -> TokenStream2 {
+    let arms: Vec<TokenStream2> = fields.iter().filter_map(|f| {
+        let id = &f.ident;
+        let name_s = id.to_string();
+        let prefix = format!("{}.", name_s);
+        match &f.cat {
+            FieldCat::VecType(inner) => Some(quote! {
+                if !<#inner as crate::record::MarcPaths>::IS_LEAF && container == #name_s {
+                    self.#id.push(#inner::default());
+                    return true;
+                }
+            }),
+            FieldCat::OptType(inner) => Some(quote! {
+                if !<#inner as crate::record::MarcPaths>::IS_LEAF {
+                    if let Some(rest) = container.strip_prefix(#prefix) {
+                        return self.#id.get_or_insert_with(#inner::default).marc_push_new(rest);
+                    }
+                }
+            }),
+            FieldCat::BareType(inner) => Some(quote! {
+                if !<#inner as crate::record::MarcPaths>::IS_LEAF {
+                    if let Some(rest) = container.strip_prefix(#prefix) {
+                        return self.#id.marc_push_new(rest);
+                    }
+                }
+            }),
+            _ => None,
+        }
+    }).collect();
+    quote! { #(#arms)* }
+}
+
+// ── marc_set_in_last ────────────────────────────────────────────────────────
+//
+// Like `marc_set`, but the first `Vec<Struct>` crossed by the path is never
+// grown by its creator field: the value goes to its last element (one is
+// created when the vector is empty). The caller decides when an element
+// starts, with `marc_push_new`.
+
+fn gen_set_in_last(fields: &[FInfo]) -> TokenStream2 {
+    let arms: Vec<TokenStream2> = fields.iter().filter_map(|f| {
+        let id = &f.ident;
+        let name_s = id.to_string();
+        let prefix = format!("{}.", name_s);
+        match &f.cat {
+            FieldCat::VecType(inner) => Some(quote! {
+                if !<#inner as crate::record::MarcPaths>::IS_LEAF {
+                    if let Some(rest) = path.strip_prefix(#prefix) {
+                        if self.#id.is_empty() {
+                            self.#id.push(#inner::default());
+                        }
+                        return self.#id.last_mut().map(|last| last.marc_set(rest, value)).unwrap_or(false);
+                    }
+                }
+            }),
+            FieldCat::OptType(inner) => Some(quote! {
+                if !<#inner as crate::record::MarcPaths>::IS_LEAF {
+                    if let Some(rest) = path.strip_prefix(#prefix) {
+                        return self.#id.get_or_insert_with(#inner::default).marc_set_in_last(rest, value);
+                    }
+                }
+            }),
+            FieldCat::BareType(inner) => Some(quote! {
+                if !<#inner as crate::record::MarcPaths>::IS_LEAF {
+                    if let Some(rest) = path.strip_prefix(#prefix) {
+                        return self.#id.marc_set_in_last(rest, value);
+                    }
+                }
+            }),
+            _ => None,
+        }
+    }).collect();
+    quote! { #(#arms)* }
+}
+
+// ── marc_get_vec_aligned ────────────────────────────────────────────────────
+//
+// For a path crossing a `Vec<Struct>`: one entry per element, holding that
+// element's values for the rest of the path (empty when it has none), so
+// that index `i` always designates element `i`.
+
+fn gen_get_vec_aligned(fields: &[FInfo]) -> TokenStream2 {
+    let arms: Vec<TokenStream2> = fields.iter().filter_map(|f| {
+        let id = &f.ident;
+        let name_s = id.to_string();
+        let prefix = format!("{}.", name_s);
+        match &f.cat {
+            FieldCat::VecType(inner) => Some(quote! {
+                if !<#inner as crate::record::MarcPaths>::IS_LEAF {
+                    if let Some(rest) = path.strip_prefix(#prefix) {
+                        return Some(
+                            self.#id
+                                .iter()
+                                .map(|v| v.marc_get_option(rest).map(|s| vec![s]).or_else(|| v.marc_get_vec(rest)).unwrap_or_default())
+                                .collect(),
+                        );
+                    }
+                }
+            }),
+            FieldCat::OptType(inner) => Some(quote! {
+                if !<#inner as crate::record::MarcPaths>::IS_LEAF {
+                    if let Some(rest) = path.strip_prefix(#prefix) {
+                        return match &self.#id {
+                            Some(v) => v.marc_get_vec_aligned(rest),
+                            None if <#inner as crate::record::MarcPaths>::marc_vec_container(rest).is_some() => Some(Vec::new()),
+                            None => None,
+                        };
+                    }
+                }
+            }),
+            FieldCat::BareType(inner) => Some(quote! {
+                if !<#inner as crate::record::MarcPaths>::IS_LEAF {
+                    if let Some(rest) = path.strip_prefix(#prefix) {
+                        return self.#id.marc_get_vec_aligned(rest);
                     }
                 }
             }),

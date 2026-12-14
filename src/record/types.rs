@@ -63,7 +63,7 @@ pub enum BibliographicLevel {
     Other(char),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Language {
     French,
@@ -187,7 +187,7 @@ impl Language {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Country {
     France,
@@ -230,7 +230,7 @@ impl From<&str> for Country {
         match code {
             "FR" | "fr " => Country::France,
             "US" | "xxu" => Country::UnitedStates,
-            "UK" | "xxk" => Country::UnitedKingdom,
+            "GB" | "UK" | "xxk" => Country::UnitedKingdom,
             "DE" | "gw " => Country::Germany,
             "ES" | "sp " => Country::Spain,
             "IT" | "it " => Country::Italy,
@@ -264,7 +264,7 @@ impl Country {
         match self {
             Country::France => "FR",
             Country::UnitedStates => "US",
-            Country::UnitedKingdom => "UK",
+            Country::UnitedKingdom => "GB",
             Country::Germany => "DE",
             Country::Spain => "ES",
             Country::Italy => "IT",
@@ -293,7 +293,7 @@ impl Country {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TargetAudience {
     Juvenile,
@@ -381,7 +381,7 @@ pub struct Note {
     pub text: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NoteType {
     General,
@@ -427,7 +427,7 @@ pub enum Agent {
     Meeting(Meeting),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, MarcPaths)]
 #[serde(rename_all = "camelCase")]
 pub struct Person {
     pub name: String,
@@ -443,9 +443,12 @@ pub struct Person {
     pub fuller_form: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relator: Option<Relator>,
+    /// UNIMARC 700/701/702: primary, alternative or secondary responsibility.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsibility_level: Option<ResponsibilityLevel>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, MarcPaths)]
 #[serde(rename_all = "camelCase")]
 pub struct CorporateBody {
     pub name: String,
@@ -455,9 +458,12 @@ pub struct CorporateBody {
     pub location: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
+    /// UNIMARC 710/711/712: primary, alternative or secondary responsibility.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsibility_level: Option<ResponsibilityLevel>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, MarcPaths)]
 #[serde(rename_all = "camelCase")]
 pub struct Meeting {
     pub name: String,
@@ -467,6 +473,53 @@ pub struct Meeting {
     pub date: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subordinate_unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responsibility_level: Option<ResponsibilityLevel>,
+}
+
+/// Degree of responsibility of an agent for the work (UNIMARC 7X0 / 7X1 / 7X2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResponsibilityLevel {
+    Primary,
+    Alternative,
+    Secondary,
+    Other(String),
+}
+
+/// Raw MARC data the dictionary does not map, kept so that writing the record
+/// back to the format it was read from is faithful.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawExtras {
+    /// Dictionary the record was read with (`"unimarc"`, `"marc21"`): the data
+    /// is written back only to that format.
+    pub format: String,
+    /// Indicators read for mapped data fields, one 2-character string per
+    /// occurrence, by tag. Only tags where they differ from the dictionary's.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub indicators: std::collections::BTreeMap<String, Vec<String>>,
+    /// Fields whose tag the dictionary does not describe, in record order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<RawExtraField>,
+    /// Subfields of a *described* field that no binding consumed, one list per
+    /// occurrence, by tag. Written back only when the tag is written as many
+    /// times as it was read (otherwise they could land on the wrong occurrence).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub unmapped_subfields: std::collections::BTreeMap<String, Vec<Vec<RawSubfield>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RawExtraField {
+    Control { tag: String, value: String },
+    Data { tag: String, indicators: String, subfields: Vec<RawSubfield> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawSubfield {
+    pub code: char,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, MarcPaths)]
@@ -489,7 +542,7 @@ pub struct LinkedRecord {
     pub relationship_info: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LinkType {
     IsPartOf,
@@ -754,4 +807,16 @@ pub struct VaryingTitle {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remainder: Option<String>,
+}
+
+impl Default for Relator {
+    fn default() -> Self {
+        Relator::Other(String::new())
+    }
+}
+
+impl Default for ResponsibilityLevel {
+    fn default() -> Self {
+        ResponsibilityLevel::Other(String::new())
+    }
 }

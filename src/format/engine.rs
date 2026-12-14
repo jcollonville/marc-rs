@@ -23,6 +23,14 @@ pub enum ConfigError {
     InvalidDefaults(String),
     DuplicateTag(String),
     InvalidPattern(String, String),
+    MixedContainers(String),
+    /// A table lists the same raw code twice (table, raw).
+    DuplicateRaw(String, String),
+    /// Several raw codes give one value and none, or more than one, is `canonical`
+    /// (table, value, raw codes).
+    AmbiguousReverse(String, String, Vec<String>),
+    /// A field definition breaks a layout rule (tag, reason).
+    InvalidField(String, String),
     Json(serde_json::Error),
 }
 
@@ -34,6 +42,10 @@ impl std::fmt::Display for ConfigError {
             ConfigError::InvalidDefaults(d) => write!(f, "invalid defaults key: {}", d),
             ConfigError::DuplicateTag(t) => write!(f, "duplicate tag: {}", t),
             ConfigError::InvalidPattern(p, e) => write!(f, "invalid regex pattern {:?}: {}", p, e),
+            ConfigError::MixedContainers(t) => write!(f, "field {} maps subfields into different repeated structures", t),
+            ConfigError::DuplicateRaw(t, r) => write!(f, "table {}: raw code {:?} listed twice", t, r),
+            ConfigError::AmbiguousReverse(t, v, raws) => write!(f, "table {}: value {:?} has raw codes {:?}: mark exactly one \"canonical\"", t, v, raws),
+            ConfigError::InvalidField(t, reason) => write!(f, "field {}: {}", t, reason),
             ConfigError::Json(e) => write!(f, "JSON error: {}", e),
         }
     }
@@ -57,11 +69,6 @@ struct ResolvedPath {
 }
 
 fn resolve_path(path: &str) -> Result<ResolvedPath, ConfigError> {
-    // Agent paths are handled manually (enum-based dispatch)
-    if path.starts_with("responsibility.main_entry.") || path.starts_with("responsibility.added_entries.") {
-        return resolve_agent_path(path);
-    }
-
     let kind = Record::marc_path_kind(path).ok_or_else(|| ConfigError::UnknownPath(path.to_string()))?;
 
     let ps = path.to_string();
@@ -90,263 +97,6 @@ fn resolve_path(path: &str) -> Result<ResolvedPath, ConfigError> {
     })
 }
 
-fn resolve_agent_path(path: &str) -> Result<ResolvedPath, ConfigError> {
-    match path {
-        // -- main_entry getters --
-        "responsibility.main_entry.name" => Ok(ResolvedPath {
-            kind: PathKind::OptionInit,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: None,
-            option_getter: Some(Box::new(|rec| match &rec.responsibility.main_entry {
-                Some(Agent::Person(p)) => Some(p.name.clone()),
-                Some(Agent::CorporateBody(c)) => Some(c.name.clone()),
-                Some(Agent::Meeting(m)) => Some(m.name.clone()),
-                None => None,
-            })),
-        }),
-        "responsibility.main_entry.forename" => Ok(ResolvedPath {
-            kind: PathKind::OptionInit,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: None,
-            option_getter: Some(Box::new(|rec| match &rec.responsibility.main_entry {
-                Some(Agent::Person(p)) => p.forename.clone(),
-                _ => None,
-            })),
-        }),
-        "responsibility.main_entry.dates" => Ok(ResolvedPath {
-            kind: PathKind::OptionInit,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: None,
-            option_getter: Some(Box::new(|rec| match &rec.responsibility.main_entry {
-                Some(Agent::Person(p)) => p.dates.clone(),
-                _ => None,
-            })),
-        }),
-        "responsibility.main_entry.numeration" => Ok(ResolvedPath {
-            kind: PathKind::OptionInit,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: None,
-            option_getter: Some(Box::new(|rec| match &rec.responsibility.main_entry {
-                Some(Agent::Person(p)) => p.numeration.clone(),
-                _ => None,
-            })),
-        }),
-        "responsibility.main_entry.titles_associated" => Ok(ResolvedPath {
-            kind: PathKind::OptionInit,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: None,
-            option_getter: Some(Box::new(|rec| match &rec.responsibility.main_entry {
-                Some(Agent::Person(p)) => p.titles_associated.clone(),
-                _ => None,
-            })),
-        }),
-        "responsibility.main_entry.fuller_form" => Ok(ResolvedPath {
-            kind: PathKind::OptionInit,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: None,
-            option_getter: Some(Box::new(|rec| match &rec.responsibility.main_entry {
-                Some(Agent::Person(p)) => p.fuller_form.clone(),
-                _ => None,
-            })),
-        }),
-        "responsibility.main_entry.relator" => Ok(ResolvedPath {
-            kind: PathKind::OptionInit,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: None,
-            option_getter: Some(Box::new(|rec| match &rec.responsibility.main_entry {
-                Some(Agent::Person(p)) => p.relator.as_ref().map(|r| r.to_marc_str()),
-                _ => None,
-            })),
-        }),
-        "responsibility.main_entry.subordinate_unit" => Ok(ResolvedPath {
-            kind: PathKind::OptionInit,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: None,
-            option_getter: Some(Box::new(|rec| match &rec.responsibility.main_entry {
-                Some(Agent::CorporateBody(c)) => c.subordinate_unit.clone(),
-                Some(Agent::Meeting(m)) => m.subordinate_unit.clone(),
-                _ => None,
-            })),
-        }),
-        "responsibility.main_entry.location" => Ok(ResolvedPath {
-            kind: PathKind::OptionInit,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: None,
-            option_getter: Some(Box::new(|rec| match &rec.responsibility.main_entry {
-                Some(Agent::CorporateBody(c)) => c.location.clone(),
-                Some(Agent::Meeting(m)) => m.location.clone(),
-                _ => None,
-            })),
-        }),
-        "responsibility.main_entry.date" => Ok(ResolvedPath {
-            kind: PathKind::OptionInit,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: None,
-            option_getter: Some(Box::new(|rec| match &rec.responsibility.main_entry {
-                Some(Agent::CorporateBody(c)) => c.date.clone(),
-                Some(Agent::Meeting(m)) => m.date.clone(),
-                _ => None,
-            })),
-        }),
-        // -- added_entries getters --
-        "responsibility.added_entries.name" => Ok(ResolvedPath {
-            kind: PathKind::VecStructCreator,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: Some(Box::new(|rec| {
-                rec.responsibility
-                    .added_entries
-                    .iter()
-                    .map(|a| match a {
-                        Agent::Person(p) => p.name.clone(),
-                        Agent::CorporateBody(c) => c.name.clone(),
-                        Agent::Meeting(m) => m.name.clone(),
-                    })
-                    .collect()
-            })),
-            option_getter: None,
-        }),
-        "responsibility.added_entries.forename" => Ok(ResolvedPath {
-            kind: PathKind::VecStructField,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: Some(Box::new(|rec| {
-                rec.responsibility
-                    .added_entries
-                    .iter()
-                    .filter_map(|a| match a {
-                        Agent::Person(p) => p.forename.clone(),
-                        _ => None,
-                    })
-                    .collect()
-            })),
-            option_getter: None,
-        }),
-        "responsibility.added_entries.dates" => Ok(ResolvedPath {
-            kind: PathKind::VecStructField,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: Some(Box::new(|rec| {
-                rec.responsibility
-                    .added_entries
-                    .iter()
-                    .filter_map(|a| match a {
-                        Agent::Person(p) => p.dates.clone(),
-                        _ => None,
-                    })
-                    .collect()
-            })),
-            option_getter: None,
-        }),
-        "responsibility.added_entries.numeration" => Ok(ResolvedPath {
-            kind: PathKind::VecStructField,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: Some(Box::new(|rec| {
-                rec.responsibility
-                    .added_entries
-                    .iter()
-                    .filter_map(|a| match a {
-                        Agent::Person(p) => p.numeration.clone(),
-                        _ => None,
-                    })
-                    .collect()
-            })),
-            option_getter: None,
-        }),
-        "responsibility.added_entries.titles_associated" => Ok(ResolvedPath {
-            kind: PathKind::VecStructField,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: Some(Box::new(|rec| {
-                rec.responsibility
-                    .added_entries
-                    .iter()
-                    .filter_map(|a| match a {
-                        Agent::Person(p) => p.titles_associated.clone(),
-                        _ => None,
-                    })
-                    .collect()
-            })),
-            option_getter: None,
-        }),
-        "responsibility.added_entries.fuller_form" => Ok(ResolvedPath {
-            kind: PathKind::VecStructField,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: Some(Box::new(|rec| {
-                rec.responsibility
-                    .added_entries
-                    .iter()
-                    .filter_map(|a| match a {
-                        Agent::Person(p) => p.fuller_form.clone(),
-                        _ => None,
-                    })
-                    .collect()
-            })),
-            option_getter: None,
-        }),
-        "responsibility.added_entries.relator" => Ok(ResolvedPath {
-            kind: PathKind::VecStructField,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: Some(Box::new(|rec| {
-                rec.responsibility
-                    .added_entries
-                    .iter()
-                    .filter_map(|a| match a {
-                        Agent::Person(p) => p.relator.as_ref().map(|r| r.to_marc_str()),
-                        _ => None,
-                    })
-                    .collect()
-            })),
-            option_getter: None,
-        }),
-        "responsibility.added_entries.subordinate_unit" => Ok(ResolvedPath {
-            kind: PathKind::VecStructField,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: Some(Box::new(|rec| {
-                rec.responsibility
-                    .added_entries
-                    .iter()
-                    .filter_map(|a| match a {
-                        Agent::CorporateBody(c) => c.subordinate_unit.clone(),
-                        Agent::Meeting(m) => m.subordinate_unit.clone(),
-                        _ => None,
-                    })
-                    .collect()
-            })),
-            option_getter: None,
-        }),
-        "responsibility.added_entries.location" => Ok(ResolvedPath {
-            kind: PathKind::VecStructField,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: Some(Box::new(|rec| {
-                rec.responsibility
-                    .added_entries
-                    .iter()
-                    .filter_map(|a| match a {
-                        Agent::CorporateBody(c) => c.location.clone(),
-                        Agent::Meeting(m) => m.location.clone(),
-                        _ => None,
-                    })
-                    .collect()
-            })),
-            option_getter: None,
-        }),
-        "responsibility.added_entries.date" => Ok(ResolvedPath {
-            kind: PathKind::VecStructField,
-            setter: Box::new(|_rec, _v| {}),
-            vec_getter: Some(Box::new(|rec| {
-                rec.responsibility
-                    .added_entries
-                    .iter()
-                    .filter_map(|a| match a {
-                        Agent::CorporateBody(c) => c.date.clone(),
-                        Agent::Meeting(m) => m.date.clone(),
-                        _ => None,
-                    })
-                    .collect()
-            })),
-            option_getter: None,
-        }),
-        _ => Err(ConfigError::UnknownPath(path.to_string())),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Compiled config: pre-resolved paths for runtime efficiency
 // ---------------------------------------------------------------------------
@@ -355,6 +105,8 @@ struct CompiledBinding {
     code: u8,
     target_path: String,
     resolved: ResolvedPath,
+    /// `Vec<Struct>` this binding writes into (e.g. `"local.items"`), if any.
+    container: Option<String>,
     slice: Option<SliceDef>,
     trim_chars: Option<Vec<char>>,
     rules_entries: Option<Vec<TranslationRule>>,
@@ -367,14 +119,23 @@ struct CompiledField {
     /// Original tag string from the catalog (e.g. `"995"`) for validation diagnostics.
     tag_label: String,
     tag: [u8; 3],
-    field_type: Option<String>,
     indicators: [u8; 2],
-    defaults: Option<HashMap<String, String>>,
+    /// Values every element made by this field carries, as `(field, value)` under
+    /// `base`: the agent `kind` from the dictionary's `type` first, then `defaults`.
+    /// On write, an element goes to this field only if it carries them.
+    defaults: Vec<(String, String)>,
+    /// Path of the structure an occurrence fills: the `Vec<Struct>` container, or
+    /// the parent of the bindings when the field has defaults (e.g. the main entry).
+    base: Option<String>,
+    /// On write, also takes the elements no other field with the same `base` takes.
+    fallback: bool,
     reverse_enabled: bool,
     length: Option<usize>,
     mandatory: bool,
     control_target: Option<CompiledControlTarget>,
     bindings: Vec<CompiledBinding>,
+    /// `Vec<Struct>` filled by this field: each occurrence of the tag makes one element.
+    container: Option<String>,
 }
 
 struct CompiledControlTarget {
@@ -409,6 +170,8 @@ struct CompiledEncodingIndicator {
 }
 
 pub struct CompiledConfig {
+    /// Dictionary name (`"unimarc"`, `"marc21"`), recorded in [`RawExtras::format`].
+    name: String,
     leader_positions: Vec<CompiledLeaderPosition>,
     directory_map: [u8; 4],
     encoding_indicator: Option<CompiledEncodingIndicator>,
@@ -457,13 +220,49 @@ fn reverse_translate(value: &str, entries: &Option<Vec<TranslationRule>>) -> Str
     match entries {
         None => value.to_string(),
         Some(entries) => {
-            for rule in entries {
-                if rule.value.eq_ignore_ascii_case(value) {
-                    return rule.raw.clone();
-                }
-            }
-            value.to_string()
+            let mut matching = entries.iter().filter(|rule| rule.value.eq_ignore_ascii_case(value));
+            let first = matching.next();
+            first
+                .filter(|rule| rule.canonical)
+                .or_else(|| matching.find(|rule| rule.canonical))
+                .or(first)
+                .map(|rule| rule.raw.clone())
+                .unwrap_or_else(|| value.to_string())
         }
+    }
+}
+
+/// A raw code appears once per table, and a value given by several raw codes
+/// names exactly one of them `canonical`, the one written back.
+/// Byte range `[start, end)` of a slice.
+type Span = (usize, usize);
+/// A byte range and the target it is written from.
+type LabeledSpan = (Span, String);
+
+fn check_table(label: &str, entries: &[TranslationRule]) -> Result<(), ConfigError> {
+    let mut seen: HashMap<String, ()> = HashMap::new();
+    let mut by_value: HashMap<String, Vec<&TranslationRule>> = HashMap::new();
+    for rule in entries {
+        let raw = rule.raw.trim().to_ascii_lowercase();
+        if seen.insert(raw, ()).is_some() {
+            return Err(ConfigError::DuplicateRaw(label.to_string(), rule.raw.clone()));
+        }
+        by_value.entry(rule.value.to_ascii_lowercase()).or_default().push(rule);
+    }
+    let mut values: Vec<_> = by_value.into_iter().collect();
+    values.sort_by(|a, b| a.0.cmp(&b.0));
+    for (_, rules) in values {
+        if rules.len() > 1 && rules.iter().filter(|r| r.canonical).count() != 1 {
+            return Err(ConfigError::AmbiguousReverse(label.to_string(), rules[0].value.clone(), rules.iter().map(|r| r.raw.clone()).collect()));
+        }
+    }
+    Ok(())
+}
+
+fn check_rules_ref(label: &str, rules: &Option<RulesRef>) -> Result<(), ConfigError> {
+    match rules {
+        Some(RulesRef::Inline(entries)) => check_table(label, entries),
+        _ => Ok(()),
     }
 }
 
@@ -530,10 +329,12 @@ impl CatalogConfig {
                         let trim_chars = sub.trim.as_ref().map(|t| t.chars().collect());
                         let code = sub.code.as_bytes().first().copied().unwrap_or(b' ');
                         let (pattern, pattern_source) = compile_optional_pattern(&sub.pattern)?;
+                        let container = Record::marc_vec_container(&sub.target);
                         bindings.push(CompiledBinding {
                             code,
                             target_path: sub.target.clone(),
                             resolved,
+                            container,
                             slice: sub.slice.clone(),
                             trim_chars,
                             rules_entries,
@@ -544,17 +345,53 @@ impl CatalogConfig {
                     }
                 }
 
+                let container = bindings.iter().find_map(|b| b.container.clone());
+                if container.is_some() && bindings.iter().any(|b| b.container != container) {
+                    return Err(ConfigError::MixedContainers(field_def.tag.clone()));
+                }
+
+                let mut defaults: Vec<(String, String)> = Vec::new();
+                if let Some(kind) = field_def.field_type.as_deref().filter(|t| *t != "control") {
+                    defaults.push(("kind".to_string(), kind.to_string()));
+                }
+                if let Some(map) = &field_def.defaults {
+                    let mut entries: Vec<_> = map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                    entries.sort();
+                    defaults.extend(entries);
+                }
+                let base = match &container {
+                    Some(c) => Some(c.clone()),
+                    None if defaults.is_empty() => None,
+                    None => {
+                        let parent = |b: &CompiledBinding| b.target_path.rsplit_once('.').map(|(p, _)| p.to_string());
+                        let base = bindings.first().and_then(parent);
+                        if base.is_none() || bindings.iter().any(|b| parent(b) != base) {
+                            return Err(ConfigError::MixedContainers(field_def.tag.clone()));
+                        }
+                        base
+                    }
+                };
+                if let Some(base) = &base {
+                    for (key, _) in &defaults {
+                        if !Record::marc_has_path(&format!("{}.{}", base, key)) {
+                            return Err(ConfigError::InvalidDefaults(format!("{} (tag {})", key, field_def.tag)));
+                        }
+                    }
+                }
+
                 fields.push(CompiledField {
                     tag_label: field_def.tag.clone(),
                     tag,
-                    field_type: field_def.field_type.clone(),
                     indicators,
-                    defaults: field_def.defaults.clone(),
+                    defaults,
+                    base,
+                    fallback: field_def.fallback.unwrap_or(false),
                     reverse_enabled,
                     length: field_def.length,
                     mandatory: field_def.mandatory.unwrap_or(false),
                     control_target,
                     bindings,
+                    container,
                 });
             }
         }
@@ -593,7 +430,11 @@ impl CatalogConfig {
             default_raw: ei.default_raw.clone(),
         });
 
+        check_fallbacks(&fields)?;
+        self.check_written_back(&fields)?;
+
         Ok(CompiledConfig {
+            name: self.name.clone(),
             leader_positions,
             directory_map,
             encoding_indicator,
@@ -601,7 +442,129 @@ impl CatalogConfig {
         })
     }
 
+    /// A field that is not written back (`"reverse": false`) reads targets that
+    /// another field writes, or declares the loss with `"lossy": true`.
+    fn check_written_back(&self, fields: &[CompiledField]) -> Result<(), ConfigError> {
+        let mut written: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for f in fields.iter().filter(|f| f.reverse_enabled) {
+            written.extend(f.control_target.iter().map(|ct| ct.target_path.clone()));
+            written.extend(f.bindings.iter().map(|b| b.target_path.clone()));
+            if let Some(base) = &f.base {
+                written.extend(f.defaults.iter().map(|(k, _)| format!("{}.{}", base, k)));
+            }
+        }
+        for field_def in self.blocks.iter().flat_map(|b| &b.fields) {
+            if field_def.reverse.unwrap_or(true) || field_def.lossy.unwrap_or(false) {
+                continue;
+            }
+            let targets = field_def.target.iter().chain(field_def.subfields.iter().flatten().map(|s| &s.target));
+            for target in targets {
+                if !written.contains(target) {
+                    return Err(ConfigError::InvalidField(
+                        field_def.tag.clone(),
+                        format!("{} is read but no field writes it back: write it, or declare \"lossy\": true with a \"note\"", target),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Structural rules of the dictionary: well-formed tags and codes, slices
+    /// inside their field, no two written slices on the same bytes, no binding
+    /// listed twice.
+    fn check_layout(&self) -> Result<(), ConfigError> {
+        let invalid = |tag: &str, reason: String| Err(ConfigError::InvalidField(tag.to_string(), reason));
+        let span = |s: &SliceDef| (s.offset, s.offset + s.length);
+        let overlap = |spans: &mut Vec<LabeledSpan>| -> Option<(String, String)> {
+            spans.sort();
+            spans.windows(2).find(|w| w[1].0 .0 < w[0].0 .1).map(|w| (w[0].1.clone(), w[1].1.clone()))
+        };
+
+        let mut leader_spans: Vec<LabeledSpan> = Vec::new();
+        for lp in &self.leader {
+            if lp.length == 0 || lp.position + lp.length > 24 {
+                return invalid("leader", format!("position {} length {} is outside the 24-byte leader", lp.position, lp.length));
+            }
+            leader_spans.push(((lp.position, lp.position + lp.length), lp.target.clone()));
+        }
+        if let Some((a, b)) = overlap(&mut leader_spans) {
+            return invalid("leader", format!("{} and {} overlap", a, b));
+        }
+
+        let mut control_spans: HashMap<&str, Vec<LabeledSpan>> = HashMap::new();
+        for field_def in self.blocks.iter().flat_map(|b| &b.fields) {
+            let tag = field_def.tag.as_str();
+            if tag.len() != 3 || !tag.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                return invalid(tag, "a tag is 3 ASCII letters or digits".into());
+            }
+            let writes = field_def.reverse.unwrap_or(true);
+            let fits = |s: &SliceDef| s.length > 0 && field_def.length.is_none_or(|len| s.offset + s.length <= len);
+
+            if let Some(slice) = &field_def.slice {
+                if !fits(slice) {
+                    return invalid(tag, format!("slice {}+{} is outside length {:?}", slice.offset, slice.length, field_def.length));
+                }
+                if writes && field_def.field_type.as_deref() == Some("control") {
+                    control_spans.entry(tag).or_default().push((span(slice), field_def.target.clone().unwrap_or_default()));
+                }
+            }
+
+            let mut seen: Vec<(&str, &str, Option<Span>)> = Vec::new();
+            let mut by_code: HashMap<&str, (Vec<LabeledSpan>, usize)> = HashMap::new();
+            for sub in field_def.subfields.iter().flatten() {
+                if sub.code.len() != 1 || !sub.code.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                    return invalid(tag, format!("subfield code {:?} is not one ASCII letter or digit", sub.code));
+                }
+                let key = (sub.code.as_str(), sub.target.as_str(), sub.slice.as_ref().map(span));
+                if seen.contains(&key) {
+                    return invalid(tag, format!("${} → {} is listed twice", sub.code, sub.target));
+                }
+                seen.push(key);
+                let entry = by_code.entry(sub.code.as_str()).or_default();
+                match &sub.slice {
+                    Some(slice) => {
+                        if !fits(slice) {
+                            return invalid(tag, format!("${} slice {}+{} is outside length {:?}", sub.code, slice.offset, slice.length, field_def.length));
+                        }
+                        entry.0.push((span(slice), sub.target.clone()));
+                    }
+                    None => entry.1 += 1,
+                }
+            }
+            if writes {
+                let mut codes: Vec<_> = by_code.into_iter().collect();
+                codes.sort_by(|a, b| a.0.cmp(b.0));
+                for (code, (mut spans, unsliced)) in codes {
+                    if !spans.is_empty() && unsliced > 0 {
+                        return invalid(tag, format!("${} mixes positional slices and whole values", code));
+                    }
+                    if let Some((a, b)) = overlap(&mut spans) {
+                        return invalid(tag, format!("${} slices for {} and {} overlap", code, a, b));
+                    }
+                }
+            }
+        }
+        let mut tags: Vec<_> = control_spans.into_iter().collect();
+        tags.sort_by(|a, b| a.0.cmp(b.0));
+        for (tag, mut spans) in tags {
+            if let Some((a, b)) = overlap(&mut spans) {
+                return invalid(tag, format!("slices for {} and {} overlap", a, b));
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), ConfigError> {
+        let mut table_names: Vec<&String> = self.rules.keys().collect();
+        table_names.sort();
+        for name in table_names {
+            check_table(name, &self.rules[name].entries)?;
+        }
+        for lp in &self.leader {
+            check_rules_ref(&format!("leader {}", lp.target), &lp.rules)?;
+        }
+        self.check_layout()?;
         let mut seen_tags = HashMap::new();
         for block in &self.blocks {
             for field_def in &block.fields {
@@ -610,6 +573,11 @@ impl CatalogConfig {
                 *count += 1;
 
                 let is_control = field_def.field_type.as_deref() == Some("control");
+
+                check_rules_ref(&format!("{} {}", field_def.tag, field_def.target.as_deref().unwrap_or("")), &field_def.rules)?;
+                for sub in field_def.subfields.iter().flatten() {
+                    check_rules_ref(&format!("{}${} {}", field_def.tag, sub.code, sub.target), &sub.rules)?;
+                }
 
                 if is_control {
                     if let Some(target) = &field_def.target {
@@ -707,20 +675,12 @@ fn get_leader_field(leader: &Leader, target: &str) -> Option<String> {
 impl CompiledConfig {
     pub fn to_record(&self, encoding: &Encoding, raw: &RawRecord<'_>) -> Result<Record, MarcError> {
         let mut rec = Record {
-            leader: Leader::default(),
             encoding: Some(*encoding),
-            valid: true,
-            validation_issues: Vec::new(),
-            identification: Identification::default(),
-            coded: Coded::default(),
-            description: Description::default(),
-            notes: Notes::default(),
-            links: Links::default(),
-            associated_titles: AssociatedTitles::default(),
-            indexing: Indexing::default(),
-            responsibility: Responsibility::default(),
-            international: International::default(),
-            local: Local::default(),
+            ..Record::default()
+        };
+        let mut extras = RawExtras {
+            format: self.name.clone(),
+            ..RawExtras::default()
         };
 
         if let Ok(leader_bytes) = raw.leader() {
@@ -756,6 +716,36 @@ impl CompiledConfig {
             let field_tag = match raw_field {
                 RawField::Control { tag, .. } | RawField::Data { tag, .. } => *tag,
             };
+            // `Vec<Struct>` elements started by this occurrence of the tag: one
+            // occurrence makes exactly one element, whichever subfields it carries.
+            let mut started: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            if !self.fields.iter().any(|c| c.tag == field_tag) {
+                extras.fields.push(extra_field(encoding, raw_field));
+                continue;
+            }
+            let tag_label = String::from_utf8_lossy(&field_tag).into_owned();
+            // Subfield codes the dictionary binds for this tag: anything else the
+            // field carries has no typed projection and is kept verbatim.
+            let consumed_codes: std::collections::HashSet<u8> = self.fields.iter().filter(|c| c.tag == field_tag).flat_map(|c| c.bindings.iter().map(|b| b.code)).collect();
+            match raw_field {
+                RawField::Control { .. } => {
+                    // A control field whose tag has no `control_target` is kept whole.
+                    if !self.fields.iter().any(|c| c.tag == field_tag && c.control_target.is_some()) {
+                        extras.fields.push(extra_field(encoding, raw_field));
+                    }
+                }
+                RawField::Data { indicators, body, .. } => {
+                    extras.indicators.entry(tag_label.clone()).or_default().push(indicators.iter().map(|&b| b as char).collect());
+                    let leftovers: Vec<RawSubfield> = extract_subfields(encoding, body)
+                        .into_iter()
+                        .filter(|(code, _)| !consumed_codes.contains(code))
+                        .map(|(code, value)| RawSubfield { code: code as char, value })
+                        .collect();
+                    // One group per occurrence, even empty, so that group `n`
+                    // always belongs to occurrence `n` of the tag.
+                    extras.unmapped_subfields.entry(tag_label.clone()).or_default().push(leftovers);
+                }
+            }
             for compiled in &self.fields {
                 if compiled.tag != field_tag {
                     continue;
@@ -807,8 +797,13 @@ impl CompiledConfig {
                                     }
                                 }
 
-                                if is_agent_path(&binding.target_path) {
-                                    apply_agent_forward(&mut rec, &binding.target_path, &translated, compiled.field_type.as_deref());
+                                if let Some(base) = &compiled.base {
+                                    if started.insert(base.as_str()) {
+                                        start_element(&mut rec, compiled, base);
+                                    }
+                                }
+                                if binding.container.is_some() {
+                                    rec.marc_set_in_last(&binding.target_path, &translated);
                                 } else {
                                     // Several raw fields can feed the same scalar list
                                     // (e.g. MARC21 008/35-37 and 041 $a both map to
@@ -825,10 +820,25 @@ impl CompiledConfig {
                                 }
                             }
                         }
-                        apply_defaults(&mut rec, compiled);
                     }
                 }
             }
+        }
+
+        // Keep indicators only for tags where some occurrence departs from the
+        // dictionary: the others are rebuilt from it anyway.
+        extras.indicators.retain(|tag, occurrences| {
+            let expected: String = self
+                .fields
+                .iter()
+                .find(|c| c.tag_label == *tag)
+                .map(|c| c.indicators.iter().map(|&b| b as char).collect())
+                .unwrap_or_default();
+            occurrences.iter().any(|o| *o != expected)
+        });
+        extras.unmapped_subfields.retain(|_, groups| groups.iter().any(|g| !g.is_empty()));
+        if !extras.indicators.is_empty() || !extras.fields.is_empty() || !extras.unmapped_subfields.is_empty() {
+            rec.raw_extras = Some(extras);
         }
 
         // Mandatory field presence check: fields flagged `"mandatory": true`
@@ -879,14 +889,13 @@ impl CompiledConfig {
                 continue;
             }
 
-            // Agent fields need special handling
-            if is_agent_field(compiled) {
-                let agent_fields = reverse_agent(record, compiled);
-                fields.extend(agent_fields);
+            // Vec<Struct>: one field per element, each subfield read from that element.
+            if let Some(container) = &compiled.container {
+                fields.extend(self.reverse_vec_struct(record, compiled, container));
                 continue;
             }
 
-            // Determine if this is a Vec-of-struct field by checking the first binding
+            // Determine if this is a Vec-of-scalars field by checking the first binding
             let first_binding = &compiled.bindings[0];
             let is_vec = matches!(first_binding.resolved.kind, PathKind::VecStructCreator | PathKind::VecPush);
 
@@ -894,9 +903,6 @@ impl CompiledConfig {
                 let count = first_binding.resolved.vec_getter.as_ref().map(|g| g(record).len()).unwrap_or(0);
 
                 for idx in 0..count {
-                    if !matches_defaults_at_index(record, compiled, idx) {
-                        continue;
-                    }
                     let mut subfields: Vec<(u8, String)> = Vec::new();
                     for binding in &compiled.bindings {
                         let values: Vec<String> = if let Some(g) = &binding.resolved.vec_getter { g(record) } else { Vec::new() };
@@ -920,7 +926,7 @@ impl CompiledConfig {
                 }
             } else {
                 // Option or flat fields
-                if !matches_defaults_option(record, compiled) {
+                if !self.accepts(record, compiled, None) {
                     continue;
                 }
                 let mut subfields: Vec<(u8, String)> = Vec::new();
@@ -971,7 +977,14 @@ impl CompiledConfig {
             }
         }
 
+        if let Some(extras) = record.raw_extras.as_ref().filter(|e| e.format == self.name) {
+            let dictionary_indicators = |tag: &[u8; 3]| self.fields.iter().find(|c| c.tag == *tag).map(|c| (c.indicators[0], c.indicators[1]));
+            restore_extras(&mut fields, extras, &dictionary_indicators);
+        }
+
         merge_control_fields(&mut fields);
+        // Tag order (stable: occurrences of a tag keep their order).
+        fields.sort_by_key(|(tag, _)| *tag);
 
         let mut reverse_positions: Vec<(usize, usize, String)> = Vec::new();
         for lp in &self.leader_positions {
@@ -1204,318 +1217,238 @@ fn merge_control_fields(fields: &mut Vec<([u8; 3], ReverseFieldData)>) {
     }
 }
 
-fn is_agent_path(path: &str) -> bool {
-    path.starts_with("responsibility.main_entry.") || path.starts_with("responsibility.added_entries.")
-}
+impl CompiledConfig {
+    /// Record → raw for a field filling a `Vec<Struct>`: one occurrence of the tag
+    /// per element the field accepts, its subfields read from that element only.
+    fn reverse_vec_struct(&self, record: &Record, compiled: &CompiledField, container: &str) -> Vec<([u8; 3], ReverseFieldData)> {
+        let columns: Vec<Vec<Vec<String>>> = compiled.bindings.iter().map(|b| record.marc_get_vec_aligned(&b.target_path).unwrap_or_default()).collect();
+        let count = columns.iter().map(Vec::len).max().unwrap_or(0);
+        debug_assert!(columns.iter().all(|c| c.len() == count), "bindings of {} disagree on {} length", compiled.tag_label, container);
 
-fn is_agent_field(compiled: &CompiledField) -> bool {
-    compiled.bindings.iter().any(|b| is_agent_path(&b.target_path))
-}
+        let mut result = Vec::new();
+        for idx in 0..count {
+            if !self.accepts(record, compiled, Some(idx)) {
+                continue;
+            }
+            let mut subfields: Vec<(u8, String)> = Vec::new();
+            let mut slice_buffers: Vec<(u8, Vec<u8>)> = Vec::new();
+            for (binding, column) in compiled.bindings.iter().zip(&columns) {
+                let Some(values) = column.get(idx) else { continue };
+                for v in values {
+                    if v.trim().is_empty() {
+                        continue;
+                    }
+                    let raw_val = reverse_translate(v, &binding.rules_entries);
+                    match &binding.slice {
+                        Some(slice) => {
+                            let field_len = compiled.length.unwrap_or(slice.offset + slice.length).max(slice.offset + slice.length);
+                            let pos = match slice_buffers.iter().position(|(c, _)| *c == binding.code) {
+                                Some(pos) => pos,
+                                None => {
+                                    slice_buffers.push((binding.code, vec![b' '; field_len]));
+                                    slice_buffers.len() - 1
+                                }
+                            };
+                            let buf = &mut slice_buffers[pos].1;
+                            let bytes = raw_val.as_bytes();
+                            let len = bytes.len().min(slice.length);
+                            buf[slice.offset..slice.offset + len].copy_from_slice(&bytes[..len]);
+                        }
+                        None => subfields.push((binding.code, raw_val)),
+                    }
+                }
+            }
+            for (code, buf) in slice_buffers {
+                subfields.push((code, String::from_utf8_lossy(&buf).into_owned()));
+            }
+            if !subfields.is_empty() {
+                result.push((
+                    compiled.tag,
+                    ReverseFieldData::Data {
+                        ind1: compiled.indicators[0],
+                        ind2: compiled.indicators[1],
+                        subfields,
+                    },
+                ));
+            }
+        }
+        result
+    }
 
-fn apply_agent_forward(rec: &mut Record, path: &str, value: &str, agent_type: Option<&str>) {
-    let is_main = path.starts_with("responsibility.main_entry.");
-    let field_name = path.rsplit('.').next().unwrap_or("");
-
-    match (is_main, field_name) {
-        (true, "name") => match agent_type {
-            Some("person") => {
-                rec.responsibility.main_entry = Some(Agent::Person(Person {
-                    name: value.to_string(),
-                    forename: None,
-                    dates: None,
-                    numeration: None,
-                    titles_associated: None,
-                    fuller_form: None,
-                    relator: None,
-                }));
-            }
-            Some("corporate_body") => {
-                rec.responsibility.main_entry = Some(Agent::CorporateBody(CorporateBody {
-                    name: value.to_string(),
-                    subordinate_unit: None,
-                    location: None,
-                    date: None,
-                }));
-            }
-            Some("meeting") => {
-                rec.responsibility.main_entry = Some(Agent::Meeting(Meeting {
-                    name: value.to_string(),
-                    location: None,
-                    date: None,
-                    subordinate_unit: None,
-                }));
-            }
-            _ => {}
-        },
-        (true, "forename") => {
-            if let Some(Agent::Person(p)) = &mut rec.responsibility.main_entry {
-                p.forename = Some(value.to_string());
+    /// Whether the element of `compiled.base` (element `idx` of a `Vec<Struct>`, or
+    /// the single structure when `idx` is None) goes to this field on write: it
+    /// carries the field's defaults, or the field is the `fallback` of its base,
+    /// the agent kind matches, and no other field of that base takes it.
+    fn accepts(&self, record: &Record, compiled: &CompiledField, idx: Option<usize>) -> bool {
+        if !compiled.fallback {
+            return carries_defaults(record, compiled, idx);
+        }
+        if let Some((_, kind)) = compiled.defaults.iter().find(|(k, _)| k == "kind") {
+            if default_value(record, compiled, "kind", idx).as_deref() != Some(kind.as_str()) {
+                return false;
             }
         }
-        (true, "dates") => {
-            if let Some(Agent::Person(p)) = &mut rec.responsibility.main_entry {
-                p.dates = Some(value.to_string());
-            }
-        }
-        (true, "numeration") => {
-            if let Some(Agent::Person(p)) = &mut rec.responsibility.main_entry {
-                p.numeration = Some(value.to_string());
-            }
-        }
-        (true, "titles_associated") => {
-            if let Some(Agent::Person(p)) = &mut rec.responsibility.main_entry {
-                p.titles_associated = Some(value.to_string());
-            }
-        }
-        (true, "fuller_form") => {
-            if let Some(Agent::Person(p)) = &mut rec.responsibility.main_entry {
-                p.fuller_form = Some(value.to_string());
-            }
-        }
-        (true, "relator") => {
-            if let Some(Agent::Person(p)) = &mut rec.responsibility.main_entry {
-                p.relator = Some(Relator::from_marc_str(value));
-            }
-        }
-        (true, "subordinate_unit") => match &mut rec.responsibility.main_entry {
-            Some(Agent::CorporateBody(c)) => c.subordinate_unit = Some(value.to_string()),
-            Some(Agent::Meeting(m)) => m.subordinate_unit = Some(value.to_string()),
-            _ => {}
-        },
-        (true, "location") => match &mut rec.responsibility.main_entry {
-            Some(Agent::CorporateBody(c)) => c.location = Some(value.to_string()),
-            Some(Agent::Meeting(m)) => m.location = Some(value.to_string()),
-            _ => {}
-        },
-        (true, "date") => match &mut rec.responsibility.main_entry {
-            Some(Agent::CorporateBody(c)) => c.date = Some(value.to_string()),
-            Some(Agent::Meeting(m)) => m.date = Some(value.to_string()),
-            _ => {}
-        },
-        (false, "name") => match agent_type {
-            Some("person") => {
-                rec.responsibility.added_entries.push(Agent::Person(Person {
-                    name: value.to_string(),
-                    forename: None,
-                    dates: None,
-                    numeration: None,
-                    titles_associated: None,
-                    fuller_form: None,
-                    relator: None,
-                }));
-            }
-            Some("corporate_body") => {
-                rec.responsibility.added_entries.push(Agent::CorporateBody(CorporateBody {
-                    name: value.to_string(),
-                    subordinate_unit: None,
-                    location: None,
-                    date: None,
-                }));
-            }
-            Some("meeting") => {
-                rec.responsibility.added_entries.push(Agent::Meeting(Meeting {
-                    name: value.to_string(),
-                    location: None,
-                    date: None,
-                    subordinate_unit: None,
-                }));
-            }
-            _ => {}
-        },
-        (false, "forename") => {
-            if let Some(Agent::Person(p)) = rec.responsibility.added_entries.last_mut() {
-                p.forename = Some(value.to_string());
-            }
-        }
-        (false, "dates") => {
-            if let Some(Agent::Person(p)) = rec.responsibility.added_entries.last_mut() {
-                p.dates = Some(value.to_string());
-            }
-        }
-        (false, "numeration") => {
-            if let Some(Agent::Person(p)) = rec.responsibility.added_entries.last_mut() {
-                p.numeration = Some(value.to_string());
-            }
-        }
-        (false, "titles_associated") => {
-            if let Some(Agent::Person(p)) = rec.responsibility.added_entries.last_mut() {
-                p.titles_associated = Some(value.to_string());
-            }
-        }
-        (false, "fuller_form") => {
-            if let Some(Agent::Person(p)) = rec.responsibility.added_entries.last_mut() {
-                p.fuller_form = Some(value.to_string());
-            }
-        }
-        (false, "relator") => {
-            if let Some(Agent::Person(p)) = rec.responsibility.added_entries.last_mut() {
-                p.relator = Some(Relator::from_marc_str(value));
-            }
-        }
-        (false, "subordinate_unit") => match rec.responsibility.added_entries.last_mut() {
-            Some(Agent::CorporateBody(c)) => c.subordinate_unit = Some(value.to_string()),
-            Some(Agent::Meeting(m)) => m.subordinate_unit = Some(value.to_string()),
-            _ => {}
-        },
-        (false, "location") => match rec.responsibility.added_entries.last_mut() {
-            Some(Agent::CorporateBody(c)) => c.location = Some(value.to_string()),
-            Some(Agent::Meeting(m)) => m.location = Some(value.to_string()),
-            _ => {}
-        },
-        (false, "date") => match rec.responsibility.added_entries.last_mut() {
-            Some(Agent::CorporateBody(c)) => c.date = Some(value.to_string()),
-            Some(Agent::Meeting(m)) => m.date = Some(value.to_string()),
-            _ => {}
-        },
-        _ => {}
+        !self
+            .fields
+            .iter()
+            .any(|f| f.reverse_enabled && !f.fallback && f.base == compiled.base && carries_defaults(record, f, idx))
     }
 }
 
-fn apply_defaults(rec: &mut Record, compiled: &CompiledField) {
-    if let Some(defaults) = &compiled.defaults {
-        for (key, value) in defaults {
-            // Apply defaults to the last created struct element, but never
-            // overwrite a value that was explicitly set by a subfield binding.
-            match key.as_str() {
-                "heading_type" => {
-                    if let Some(last) = rec.indexing.subjects.last_mut() {
-                        if last.heading_type == SubjectType::default() {
-                            last.heading_type = SubjectType::from_rule_value(value);
-                        }
-                    }
-                }
-                "scheme" => {
-                    if let Some(last) = rec.indexing.classifications.last_mut() {
-                        if last.scheme == ClassificationScheme::default() {
-                            last.scheme = ClassificationScheme::from_rule_value(value);
-                        }
-                    }
-                }
-                "note_type" => {
-                    if let Some(last) = rec.notes.items.last_mut() {
-                        if last.note_type.is_none() {
-                            last.note_type = Some(NoteType::from_rule_value(value));
-                        }
-                    }
-                }
-                "link_type" => {
-                    if let Some(last) = rec.links.records.last_mut() {
-                        if last.link_type.is_none() {
-                            last.link_type = Some(LinkType::from_rule_value(value));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-fn matches_defaults_at_index(record: &Record, compiled: &CompiledField, idx: usize) -> bool {
-    let Some(defaults) = &compiled.defaults else {
-        return true;
-    };
-    for (key, expected) in defaults {
-        let actual = match key.as_str() {
-            "heading_type" => record.indexing.subjects.get(idx).map(|s| s.heading_type.to_rule_value()),
-            "scheme" => record.indexing.classifications.get(idx).map(|c| c.scheme.to_rule_value()),
-            "note_type" => record.notes.items.get(idx).and_then(|n| n.note_type.as_ref().map(|t| t.to_rule_value())),
-            "link_type" => record.links.records.get(idx).and_then(|l| l.link_type.as_ref().map(|t| t.to_rule_value())),
-            _ => None,
+/// At most one written `fallback` field per structure and agent kind, and only
+/// on a field that fills a structure.
+fn check_fallbacks(fields: &[CompiledField]) -> Result<(), ConfigError> {
+    let mut seen: HashMap<(String, Option<String>), &str> = HashMap::new();
+    for f in fields.iter().filter(|f| f.fallback && f.reverse_enabled) {
+        let Some(base) = &f.base else {
+            return Err(ConfigError::InvalidField(f.tag_label.clone(), "\"fallback\" needs a repeated structure or defaults".into()));
         };
-        if actual.as_deref() != Some(expected) {
-            return false;
+        let kind = f.defaults.iter().find(|(k, _)| k == "kind").map(|(_, v)| v.clone());
+        if let Some(other) = seen.insert((base.clone(), kind), &f.tag_label) {
+            return Err(ConfigError::InvalidField(f.tag_label.clone(), format!("second \"fallback\" for {} (first: {})", base, other)));
         }
     }
-    true
+    Ok(())
 }
 
-fn matches_defaults_option(record: &Record, compiled: &CompiledField) -> bool {
-    let Some(defaults) = &compiled.defaults else {
-        return true;
-    };
-    for (key, expected) in defaults {
-        let actual = match key.as_str() {
-            "heading_type" => record.indexing.subjects.last().map(|s| s.heading_type.to_rule_value()),
-            "scheme" => record.indexing.classifications.last().map(|c| c.scheme.to_rule_value()),
-            "note_type" => record.notes.items.last().and_then(|n| n.note_type.as_ref().map(|t| t.to_rule_value())),
-            "link_type" => record.links.records.last().and_then(|l| l.link_type.as_ref().map(|t| t.to_rule_value())),
-            _ => None,
-        };
-        if actual.as_deref() != Some(expected) {
-            return false;
-        }
+/// Value of `base.key` for element `idx` (or the single structure).
+fn default_value(record: &Record, compiled: &CompiledField, key: &str, idx: Option<usize>) -> Option<String> {
+    let path = format!("{}.{}", compiled.base.as_deref()?, key);
+    match idx {
+        Some(i) => record.marc_get_vec_aligned(&path)?.into_iter().nth(i)?.into_iter().next(),
+        None => record.marc_get_option(&path),
     }
-    true
 }
 
-fn reverse_agent(record: &Record, compiled: &CompiledField) -> Vec<([u8; 3], ReverseFieldData)> {
-    let mut result = Vec::new();
-    let agent_type = compiled.field_type.as_deref();
-    let is_main = compiled.bindings.iter().any(|b| b.target_path.starts_with("responsibility.main_entry."));
-
-    if is_main {
-        let agent = &record.responsibility.main_entry;
-        if let Some(entry) = agent {
-            if let Some(data) = agent_to_subfields(entry, agent_type, compiled) {
-                result.push((compiled.tag, data));
-            }
-        }
-    } else {
-        for entry in &record.responsibility.added_entries {
-            if let Some(data) = agent_to_subfields(entry, agent_type, compiled) {
-                result.push((compiled.tag, data));
-            }
-        }
-    }
-    result
+fn carries_defaults(record: &Record, compiled: &CompiledField, idx: Option<usize>) -> bool {
+    compiled
+        .defaults
+        .iter()
+        .all(|(key, expected)| default_value(record, compiled, key, idx).as_deref() == Some(expected.as_str()))
 }
 
-fn agent_to_subfields(agent: &Agent, expected_type: Option<&str>, compiled: &CompiledField) -> Option<ReverseFieldData> {
-    if !matches!(
-        (expected_type, agent),
-        (Some("person"), Agent::Person(_)) | (Some("corporate_body"), Agent::CorporateBody(_)) | (Some("meeting"), Agent::Meeting(_)) | (None, _)
-    ) {
-        return None;
+/// Starts the structure filled by one occurrence of `compiled`: a new element
+/// of its `Vec<Struct>` (or the structure itself), then its defaults, the agent
+/// kind first (setting it replaces the agent with an empty one of that kind).
+/// Values from the subfields are set afterwards and override the defaults.
+fn start_element(rec: &mut Record, compiled: &CompiledField, base: &str) {
+    let in_vec = compiled.bindings.iter().any(|b| b.container.is_some());
+    if in_vec {
+        rec.marc_push_new(base);
     }
+    for (key, value) in &compiled.defaults {
+        let path = format!("{}.{}", base, key);
+        if in_vec {
+            rec.marc_set_in_last(&path, value);
+        } else {
+            rec.marc_set(&path, value);
+        }
+    }
+}
 
-    let mut subfields: Vec<(u8, String)> = Vec::new();
-    for binding in &compiled.bindings {
-        let field_name = binding.target_path.rsplit('.').next().unwrap_or("");
-        let val = match (agent, field_name) {
-            (Agent::Person(p), "name") => Some(p.name.clone()),
-            (Agent::Person(p), "forename") => p.forename.clone(),
-            (Agent::Person(p), "dates") => p.dates.clone(),
-            (Agent::Person(p), "numeration") => p.numeration.clone(),
-            (Agent::Person(p), "titles_associated") => p.titles_associated.clone(),
-            (Agent::Person(p), "fuller_form") => p.fuller_form.clone(),
-            (Agent::Person(p), "relator") => p.relator.as_ref().map(|r| r.to_marc_str()),
-            (Agent::CorporateBody(c), "name") => Some(c.name.clone()),
-            (Agent::CorporateBody(c), "subordinate_unit") => c.subordinate_unit.clone(),
-            (Agent::CorporateBody(c), "location") => c.location.clone(),
-            (Agent::CorporateBody(c), "date") => c.date.clone(),
-            (Agent::Meeting(m), "name") => Some(m.name.clone()),
-            (Agent::Meeting(m), "location") => m.location.clone(),
-            (Agent::Meeting(m), "date") => m.date.clone(),
-            (Agent::Meeting(m), "subordinate_unit") => m.subordinate_unit.clone(),
-            _ => None,
-        };
-        if let Some(v) = val {
-            if !v.trim().is_empty() {
-                let raw_val = reverse_translate(&v, &binding.rules_entries);
-                subfields.push((binding.code, raw_val));
+/// Copy of a raw field whose tag the dictionary does not describe.
+fn extra_field(encoding: &Encoding, raw_field: &RawField<'_>) -> RawExtraField {
+    match raw_field {
+        RawField::Control { tag, data } => RawExtraField::Control {
+            tag: String::from_utf8_lossy(tag).into_owned(),
+            value: encoding.decode(data).map(|t| t.trim_end_matches('\u{1e}').to_string()).unwrap_or_default(),
+        },
+        RawField::Data { tag, indicators, body } => RawExtraField::Data {
+            tag: String::from_utf8_lossy(tag).into_owned(),
+            indicators: indicators.iter().map(|&b| b as char).collect(),
+            subfields: extract_subfields(encoding, body).into_iter().map(|(code, value)| RawSubfield { code: code as char, value }).collect(),
+        },
+    }
+}
+
+fn indicator_byte(c: Option<char>) -> u8 {
+    c.filter(char::is_ascii).map(|c| c as u8).unwrap_or(b' ')
+}
+
+/// Indicators the dictionary gives a tag, if it describes it.
+type IndicatorLookup<'a> = dyn Fn(&[u8; 3]) -> Option<(u8, u8)> + 'a;
+
+/// Puts back what [`RawExtras`] kept: the indicators read for a tag, when it is
+/// written as many times as it was read (otherwise they could land on the
+/// wrong occurrence, and the dictionary's are kept), and the undescribed fields.
+fn restore_extras(fields: &mut Vec<([u8; 3], ReverseFieldData)>, extras: &RawExtras, dictionary_indicators: &IndicatorLookup) {
+    for (tag, occurrences) in &extras.indicators {
+        let tag = parse_tag(tag);
+        let written: Vec<&mut ReverseFieldData> = fields
+            .iter_mut()
+            .filter(|(t, _)| *t == tag)
+            .map(|(_, d)| d)
+            .filter(|d| matches!(d, ReverseFieldData::Data { .. }))
+            .collect();
+        if written.len() != occurrences.len() {
+            continue;
+        }
+        for (data, inds) in written.into_iter().zip(occurrences) {
+            if let ReverseFieldData::Data { ind1, ind2, .. } = data {
+                let mut chars = inds.chars();
+                *ind1 = indicator_byte(chars.next());
+                *ind2 = indicator_byte(chars.next());
             }
         }
     }
-
-    if subfields.is_empty() {
-        None
-    } else {
-        Some(ReverseFieldData::Data {
-            ind1: compiled.indicators[0],
-            ind2: compiled.indicators[1],
-            subfields,
-        })
+    for extra in &extras.fields {
+        match extra {
+            RawExtraField::Control { tag, value } => fields.push((parse_tag(tag), ReverseFieldData::Control(value.clone()))),
+            RawExtraField::Data { tag, indicators, subfields } => {
+                let mut chars = indicators.chars();
+                fields.push((
+                    parse_tag(tag),
+                    ReverseFieldData::Data {
+                        ind1: indicator_byte(chars.next()),
+                        ind2: indicator_byte(chars.next()),
+                        subfields: subfields.iter().filter(|sf| sf.code.is_ascii()).map(|sf| (sf.code as u8, sf.value.clone())).collect(),
+                    },
+                ));
+            }
+        }
+    }
+    // Subfields the dictionary did not map on a described field: put them back
+    // on the same occurrence, or emit them as their own field when the tag is
+    // not written from the model at all.
+    let subfields_of = |group: &Vec<RawSubfield>| -> Vec<(u8, String)> { group.iter().filter(|sf| sf.code.is_ascii()).map(|sf| (sf.code as u8, sf.value.clone())).collect() };
+    for (tag, groups) in &extras.unmapped_subfields {
+        let tag_bytes = parse_tag(tag);
+        let written: Vec<usize> = fields
+            .iter()
+            .enumerate()
+            .filter(|(_, (t, d))| *t == tag_bytes && matches!(d, ReverseFieldData::Data { .. }))
+            .map(|(i, _)| i)
+            .collect();
+        if written.len() == groups.len() {
+            for (i, group) in written.iter().zip(groups) {
+                if let ReverseFieldData::Data { subfields, .. } = &mut fields[*i].1 {
+                    subfields.extend(subfields_of(group));
+                }
+            }
+        } else if written.is_empty() {
+            let inds = extras.indicators.get(tag);
+            for (n, group) in groups.iter().enumerate() {
+                if group.is_empty() {
+                    continue;
+                }
+                let (ind1, ind2) = inds
+                    .and_then(|v| v.get(n))
+                    .map(|s| {
+                        let mut chars = s.chars();
+                        (indicator_byte(chars.next()), indicator_byte(chars.next()))
+                    })
+                    .or_else(|| dictionary_indicators(&tag_bytes))
+                    .unwrap_or((b' ', b' '));
+                fields.push((
+                    tag_bytes,
+                    ReverseFieldData::Data {
+                        ind1,
+                        ind2,
+                        subfields: subfields_of(group),
+                    },
+                ));
+            }
+        }
     }
 }
 
@@ -1536,6 +1469,117 @@ mod tests {
 
     static UNIMARC_JSON: &str = include_str!("../../resources/unimarc.json");
     static MARC21_JSON: &str = include_str!("../../resources/marc21.json");
+
+    fn rule(raw: &str, value: &str, canonical: bool) -> TranslationRule {
+        TranslationRule {
+            raw: raw.into(),
+            value: value.into(),
+            canonical,
+        }
+    }
+
+    #[test]
+    fn table_rejects_duplicate_raw() {
+        let err = check_table("t", &[rule("fre", "french", false), rule(" FRE", "francais", false)]).unwrap_err();
+        assert!(matches!(err, ConfigError::DuplicateRaw(_, ref r) if r == " FRE"), "{}", err);
+    }
+
+    #[test]
+    fn table_requires_one_canonical_per_shared_value() {
+        let none = check_table("t", &[rule("fre", "french", false), rule("fra", "french", false)]).unwrap_err();
+        assert!(matches!(none, ConfigError::AmbiguousReverse(..)), "{}", none);
+        let two = check_table("t", &[rule("fre", "french", true), rule("fra", "French", true)]).unwrap_err();
+        assert!(matches!(two, ConfigError::AmbiguousReverse(..)), "{}", two);
+        assert!(check_table("t", &[rule("fra", "french", false), rule("fre", "french", true), rule("eng", "english", false)]).is_ok());
+    }
+
+    #[test]
+    fn reverse_translate_prefers_canonical() {
+        let entries = Some(vec![rule("fra", "french", false), rule("fre", "french", true)]);
+        assert_eq!(reverse_translate("french", &entries), "fre");
+        assert_eq!(reverse_translate("FRENCH", &entries), "fre");
+        assert_eq!(reverse_translate("klingon", &entries), "klingon");
+    }
+
+    #[test]
+    fn config_with_ambiguous_table_is_rejected() {
+        let json = r#"{ "name": "x", "rules": { "l": { "entries": [
+            { "raw": "fre", "value": "french" }, { "raw": "fra", "value": "french" } ] } }, "blocks": [] }"#;
+        assert!(matches!(load_config(json), Err(ConfigError::AmbiguousReverse(..))));
+    }
+
+    /// Loads a dictionary made of `fields` (JSON array body) and `leader`.
+    fn load_fields(fields: &str, leader: &str) -> Result<(CatalogConfig, CompiledConfig), ConfigError> {
+        load_config(&format!(r#"{{ "name": "t", "leader": [{}], "blocks": [ {{ "id": "b", "fields": [{}] }} ] }}"#, leader, fields))
+    }
+
+    fn layout_error(fields: &str) -> String {
+        match load_fields(fields, "") {
+            Err(ConfigError::InvalidField(tag, reason)) => format!("{}: {}", tag, reason),
+            Err(other) => panic!("expected InvalidField, got {}", other),
+            Ok(_) => panic!("expected InvalidField for {}", fields),
+        }
+    }
+
+    #[test]
+    fn layout_rejects_malformed_tags_and_codes() {
+        assert!(layout_error(r#"{ "tag": "20", "subfields": [] }"#).contains("3 ASCII"));
+        assert!(layout_error(r#"{ "tag": "200", "subfields": [ { "code": "ab", "target": "description.title.main" } ] }"#).contains("subfield code"));
+    }
+
+    #[test]
+    fn layout_rejects_slices_outside_the_field() {
+        let e = layout_error(r#"{ "tag": "008", "type": "control", "length": 10, "slice": { "offset": 8, "length": 4 }, "target": "coded.date1" }"#);
+        assert!(e.contains("outside length"), "{}", e);
+        let e = layout_error(r#"{ "tag": "100", "length": 10, "subfields": [ { "code": "a", "slice": { "offset": 9, "length": 4 }, "target": "coded.date1" } ] }"#);
+        assert!(e.contains("outside length"), "{}", e);
+        assert!(matches!(load_fields("", r#"{ "position": 22, "length": 3, "target": "x" }"#), Err(ConfigError::InvalidField(..))));
+    }
+
+    #[test]
+    fn layout_rejects_written_slices_on_the_same_bytes() {
+        let control = r#"{ "tag": "008", "type": "control", "slice": { "offset": 7, "length": 4 }, "target": "coded.date1" },
+            { "tag": "008", "type": "control", "slice": { "offset": 9, "length": 4 }, "target": "coded.date2" }"#;
+        assert!(layout_error(control).contains("overlap"));
+        let read_only = r#"{ "tag": "008", "type": "control", "slice": { "offset": 7, "length": 4 }, "target": "coded.date1" },
+            { "tag": "008", "type": "control", "slice": { "offset": 9, "length": 4 }, "target": "coded.date2", "reverse": false, "lossy": true }"#;
+        assert!(load_fields(read_only, "").is_ok(), "a slice that is not written may overlap");
+        let sub = r#"{ "tag": "100", "subfields": [ { "code": "a", "slice": { "offset": 0, "length": 4 }, "target": "coded.date1" },
+            { "code": "a", "slice": { "offset": 2, "length": 4 }, "target": "coded.date2" } ] }"#;
+        assert!(layout_error(sub).contains("overlap"));
+        let mixed = r#"{ "tag": "100", "subfields": [ { "code": "a", "slice": { "offset": 0, "length": 4 }, "target": "coded.date1" },
+            { "code": "a", "target": "coded.date2" } ] }"#;
+        assert!(layout_error(mixed).contains("mixes"));
+    }
+
+    #[test]
+    fn layout_rejects_duplicate_bindings() {
+        let e = layout_error(r#"{ "tag": "200", "subfields": [ { "code": "a", "target": "description.title.main" }, { "code": "a", "target": "description.title.main" } ] }"#);
+        assert!(e.contains("listed twice"), "{}", e);
+    }
+
+    #[test]
+    fn unwritten_targets_must_be_declared_lossy() {
+        let read_only = r#"{ "tag": "686", "reverse": false, "subfields": [ { "code": "2", "target": "indexing.classifications.scheme" } ] }"#;
+        assert!(layout_error(read_only).contains("lossy"));
+        let declared = r#"{ "tag": "686", "reverse": false, "lossy": true, "note": "why", "subfields": [ { "code": "2", "target": "indexing.classifications.scheme" } ] }"#;
+        assert!(load_fields(declared, "").is_ok());
+        let written_by_defaults = r#"{ "tag": "676", "defaults": { "scheme": "dewey" }, "subfields": [ { "code": "a", "target": "indexing.classifications.number" } ] },
+            { "tag": "686", "reverse": false, "subfields": [ { "code": "2", "target": "indexing.classifications.scheme" } ] }"#;
+        assert!(load_fields(written_by_defaults, "").is_ok(), "a defaults key counts as written");
+    }
+
+    #[test]
+    fn one_fallback_per_structure_and_kind() {
+        let two = r#"{ "tag": "686", "fallback": true, "subfields": [ { "code": "a", "target": "indexing.classifications.number" } ] },
+            { "tag": "687", "fallback": true, "subfields": [ { "code": "a", "target": "indexing.classifications.number" } ] }"#;
+        assert!(layout_error(two).contains("second"));
+        let kinds = r#"{ "tag": "701", "type": "person", "fallback": true, "subfields": [ { "code": "a", "target": "responsibility.added_entries.name" } ] },
+            { "tag": "711", "type": "corporate_body", "fallback": true, "subfields": [ { "code": "a", "target": "responsibility.added_entries.name" } ] }"#;
+        assert!(load_fields(kinds, "").is_ok(), "one fallback per agent kind");
+        let flat = r#"{ "tag": "200", "fallback": true, "subfields": [ { "code": "a", "target": "description.title.main" } ] }"#;
+        assert!(layout_error(flat).contains("fallback"));
+    }
 
     #[test]
     fn unimarc_config_validates_and_compiles() {

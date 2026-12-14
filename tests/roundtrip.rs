@@ -17,12 +17,7 @@ fn roundtrip_basic_title_and_author() {
     rec.marc_set("description.title.subtitle", "roman");
     rec.responsibility.main_entry = Some(Agent::Person(Person {
         name: "Tolstoy".into(),
-        forename: None,
-        dates: None,
-        numeration: None,
-        titles_associated: None,
-        fuller_form: None,
-        relator: None,
+        ..Default::default()
     }));
     let out = roundtrip_marc21(&rec);
     assert_eq!(out.title_main(), Some("Guerre et Paix"));
